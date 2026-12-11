@@ -1,0 +1,6 @@
+# Keep local build output and engineering handoff notes out of the source repository.
+/dist/
+/MEMORY.md
+/engine/FSD/Binaries/
+/engine/FSD/Intermediate/
+/engine/FSD/Saved/

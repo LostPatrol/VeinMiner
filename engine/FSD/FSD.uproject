@@ -1,0 +1,9 @@
+{
+    "FileVersion": 3,
+    "EngineAssociation": "4.27",
+    "Description": "Editor authoring project for the Vein Miner Blueprint probe.",
+    "Modules": [
+        { "Name": "FSDEngine", "Type": "Runtime", "LoadingPhase": "Default" },
+        { "Name": "FSD", "Type": "Runtime", "LoadingPhase": "Default" }
+    ]
+}
