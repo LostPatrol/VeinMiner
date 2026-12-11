@@ -21,6 +21,16 @@ enum class EEmptyBinaryComb : uint8 { Empty, Replace };
 UENUM(BlueprintType)
 enum class EPattern : uint8 { Specific, Precious };
 
+// Keep the serialized enum names used by stock collider operations.
+UENUM(BlueprintType)
+enum class ECarveFilterType : uint8 { ReplaceAll, ReplaceEmpty, ReplaceSolid, ReplaceEphemeral };
+
+UENUM(BlueprintType)
+enum class EPreciousMaterialOptions : uint8 { TurnIntoGems, LeaveUntouched, Ignore };
+
+UENUM(BlueprintType)
+enum class CarveOptionsCellSize : uint8 { CARVE_CELL_SIZE_25, CARVE_CELL_SIZE_50, CARVE_CELL_SIZE_100, CARVE_CELL_SIZE_200 };
+
 USTRUCT(BlueprintType)
 struct FBinaryMatProperties
 {

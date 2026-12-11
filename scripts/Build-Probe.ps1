@@ -1,10 +1,12 @@
-# Build the host-only Vein Miner diagnostic as a pure Blueprint Pak.
+# Cook and validate the selected Vein Miner Blueprint Pak.
 #Requires -Version 7.4
 [CmdletBinding()]
 param(
     [string]$EngineRoot = (Join-Path $env:ProgramFiles 'Epic Games/UE_4.27'),
     [string]$BuildRoot = 'D:/DRGModBuild/VeinMiner',
-    [switch]$Gameplay
+    [switch]$Gameplay,
+    [switch]$HostOnly,
+    [switch]$Coop
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,8 +35,8 @@ function Invoke-Stage([string]$Tool, [string]$Stage, [string[]]$Arguments) {
 }
 
 $common = @($project,'-unattended','-nullrhi','-nosplash','-nosound','-nocrashreports','-culture=en')
-$variant = if ($Gameplay) { @('-Gameplay') } else { @() }
-$modName = if ($Gameplay) { 'VeinMiner' } else { 'VeinMinerProbe' }
+$variant = if ($Coop) { @('-Coop') } elseif ($HostOnly) { @('-HostOnly') } elseif ($Gameplay) { @('-Gameplay') } else { @() }
+$modName = if ($Gameplay -or $HostOnly -or $Coop) { 'VeinMiner' } else { 'VeinMinerProbe' }
 Invoke-Stage (Join-Path $engine 'Build/BatchFiles/Build.bat') 'compile' @(
     'FSDEditor','Win64','Development',"-Project=$project",'-WaitMutex','-NoHotReloadFromIDE')
 Invoke-Stage $editor 'author' ($common + $variant + @('-run=VeinProbeAuthor',"-abslog=$evidence/author-editor.log"))
@@ -51,7 +53,7 @@ Invoke-Stage $editor 'registry' ($common + $variant + @('-run=VeinProbeAuthor',"
 
 # Only these probe assets and the filtered registry may enter the Pak.
 $files = [ordered]@{ 'AssetRegistry.bin' = $registry }
-$packages = if ($Gameplay) {
+$packages = if ($Coop) { @('InitCave','BP_VeinGuestSeat') } elseif ($HostOnly) { @('InitCave') } elseif ($Gameplay) {
     @('InitCave','BP_Mask_Gold','BP_Mask_Nitra','BP_Mask_Generic_Morkite','BP_Mask_Hollomite',
         'BP_Mask_Bismor','BP_Mask_Croppa','BP_Mask_Magnite','BP_Mask_Dystrum')
 } else { @('InitCave','SG_VeinProbe','BP_GoldMask') }
@@ -66,7 +68,8 @@ $files.GetEnumerator() | ForEach-Object {
     if (!(Test-Path -LiteralPath $_.Value -PathType Leaf)) { throw "Missing $($_.Value)" }
     '"{0}" "../../../FSD/{1}"' -f $_.Value, $_.Key
 } | Set-Content -LiteralPath $response -Encoding utf8NoBOM
-$pak = Join-Path $evidence "${modName}_P.pak"
+$pakName = if ($Coop) { 'VeinMinerCoop' } elseif ($HostOnly) { 'VeinMinerHostOnly' } else { $modName }
+$pak = Join-Path $evidence "${pakName}_P.pak"
 Invoke-Stage $unrealPak 'pack' @($pak,"-Create=$response",'-abslog=NUL')
 Invoke-Stage $unrealPak 'verify' @($pak,'-Verify','-abslog=NUL')
 Invoke-Stage $unrealPak 'list' @($pak,'-List','-abslog=NUL')

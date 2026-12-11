@@ -34,10 +34,10 @@ void ChainMembers(UBlueprint* BP)
 }
 
 // Keep the snapshot for a nearby pickaxe operation attributed to this host.
-void ObserveBreak(UEdGraph* Graph, UEdGraphPin* Exec, UK2Node_BreakStruct* Op)
+void ObserveBreak(UEdGraph* Graph, UEdGraphPin* Exec, UK2Node_BreakStruct* Op, UEdGraphPin* Digger)
 {
     auto* Armed = When(Graph, Exec, Read(Graph, TEXT("ArmedForBreak")));
-    auto* LocalPawn = Out(Call(Graph, Game::StaticClass(), TEXT("GetPlayerPawn")));
+    auto* LocalPawn = Digger ? Digger : Out(Call(Graph, Game::StaticClass(), TEXT("GetPlayerPawn")));
     auto* IsMiner = Call(Graph, Math::StaticClass(), TEXT("EqualEqual_ObjectObject"));
     Wire(Pin(Op, TEXT("Miner")), Pin(IsMiner, TEXT("A")));
     Wire(LocalPawn, Pin(IsMiner, TEXT("B")));
@@ -48,8 +48,9 @@ void ObserveBreak(UEdGraph* Graph, UEdGraphPin* Exec, UK2Node_BreakStruct* Op)
     Wire(Seed, Pin(Dist, TEXT("V2")));
     auto* Within = Call(Graph, Math::StaticClass(), TEXT("LessEqual_FloatFloat"));
     Wire(Out(Dist), Pin(Within, TEXT("A")));
-    Pin(Within, TEXT("B"))->DefaultValue = BreakDistanceSquared;
+    Pin(Within, TEXT("B"))->DefaultValue = Digger ? GuestBreakDistanceSquared : BreakDistanceSquared;
     auto* Match = When(Graph, Owned, Out(Within));
+    if (Digger) Match = Store(Graph, Match, TEXT("GuestHitPos"), Pin(Op, TEXT("HitPos")));
     auto* Now = Out(Call(Graph, Game::StaticClass(), TEXT("GetTimeSeconds")));
     auto* Deadline = Call(Graph, Math::StaticClass(), TEXT("Add_FloatFloat"));
     Wire(Now, Pin(Deadline, TEXT("A")));
@@ -59,15 +60,25 @@ void ObserveBreak(UEdGraph* Graph, UEdGraphPin* Exec, UK2Node_BreakStruct* Op)
 }
 
 // Confirm actual removal before clearing or reusing the snapshot for a new target.
-void ConfirmBreak(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UClass* SaveClass)
+void ConfirmBreak(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UClass* SaveClass,
+    bool StockOnly = false, bool Guest = false)
 {
     auto* Pending = When(Graph, Exec, Read(Graph, TEXT("AwaitingRemoval")));
     auto* Seed = Read(Graph, TEXT("ScanSeed"));
     auto* Ore = Read(Graph, TEXT("ScanOre"));
     auto* Check = Node<UK2Node_IfThenElse>(Graph);
     Check->AllocateDefaultPins();
+    UEdGraphPin* StillThere = nullptr;
+    if (Guest)
+    {
+        Pending = CheckGuestRemoval(Graph, Pending, Terrain, Ore);
+        auto* NoRemoval = Call(Graph, Math::StaticClass(), TEXT("Not_PreBool"));
+        Wire(Read(Graph, TEXT("GuestRemovalSeen")), Pin(NoRemoval, TEXT("A")));
+        StillThere = Out(NoRemoval);
+    }
+    else StillThere = SampleOre(Graph, Terrain, Seed, Ore);
     Wire(Pending, Pin(Check, TEXT("execute")));
-    Wire(SampleOre(Graph, Terrain, Seed, Ore), Pin(Check, TEXT("Condition")));
+    Wire(StillThere, Pin(Check, TEXT("Condition")));
     auto* Now = Out(Call(Graph, Game::StaticClass(), TEXT("GetTimeSeconds")));
     auto* Expired = Call(Graph, Math::StaticClass(), TEXT("GreaterEqual_FloatFloat"));
     Wire(Now, Pin(Expired, TEXT("A")));
@@ -77,6 +88,7 @@ void ConfirmBreak(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UCla
     auto* Start = StoreLiteral(Graph, Break, TEXT("ArmedForBreak"), TEXT("false"));
     Start = StoreLiteral(Graph, Start, TEXT("ChainCursor"), TEXT("0"));
     Start = StoreLiteral(Graph, Start, TEXT("NextCarveAt"), TEXT("0.0"));
+    if (StockOnly) Start = StoreLiteral(Graph, Start, TEXT("StockCutRound"), TEXT("0"));
     Start = StoreLiteral(Graph, Start, TEXT("ChainActive"), TEXT("true"));
     if (SaveClass) Record(Graph, Start, SaveClass, Append(Graph, nullptr, TEXT("VM_chain_started")));
 }
@@ -105,9 +117,16 @@ void ApplyMask(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UEdGrap
 }
 
 // Advance an authorized batch after checking that the target still contains the same ore.
-void RunChain(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, const TArray<FVeinMask>& Masks, UClass* SaveClass)
+void RunChain(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, const TArray<FVeinMask>& Masks,
+    UClass* SaveClass, bool StockOnly = false, bool Guest = false)
 {
     auto* Active = When(Graph, Exec, Read(Graph, TEXT("ChainActive")));
+    if (Guest)
+    {
+        auto* Paid = Call(Graph, Math::StaticClass(), TEXT("Not_PreBool"));
+        Wire(HasGuestCredit(Graph), Pin(Paid, TEXT("A")));
+        Active = When(Graph, Active, Out(Paid));
+    }
     auto* Now = Out(Call(Graph, Game::StaticClass(), TEXT("GetTimeSeconds")));
     auto* Due = Call(Graph, Math::StaticClass(), TEXT("GreaterEqual_FloatFloat"));
     Wire(Now, Pin(Due, TEXT("A")));
@@ -122,11 +141,25 @@ void RunChain(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, const TA
     More->AllocateDefaultPins();
     Wire(Ready, Pin(More, TEXT("execute")));
     Wire(Out(Below), Pin(More, TEXT("Condition")));
-    auto* Stopped = StoreLiteral(Graph, Pin(More, TEXT("else")), TEXT("ChainActive"), TEXT("false"));
-    if (SaveClass) Record(Graph, Stopped, SaveClass, Append(Graph, nullptr, TEXT("VM_chain_complete")));
+    if (StockOnly) AdvanceStockRound(Graph, Pin(More, TEXT("else")));
+    else
+    {
+        auto* Stopped = StoreLiteral(Graph, Pin(More, TEXT("else")), TEXT("ChainActive"), TEXT("false"));
+        if (SaveClass) Record(Graph, Stopped, SaveClass, Append(Graph, nullptr, TEXT("VM_chain_complete")));
+    }
 
     auto* Entry = VectorArray(Graph, TEXT("Array_Get"), TEXT("ScanMatches"));
-    Wire(Cursor, Pin(Entry, TEXT("Index")));
+    auto* CutIndex = Cursor;
+    if (Guest)
+    {
+        // Keep the ore attached near the original hit while clearing the far end.
+        auto* Last = Out(VectorArray(Graph, TEXT("Array_LastIndex"), TEXT("ScanMatches")));
+        auto* Reverse = Call(Graph, Math::StaticClass(), TEXT("Subtract_IntInt"));
+        Wire(Last, Pin(Reverse, TEXT("A")));
+        Wire(Cursor, Pin(Reverse, TEXT("B")));
+        CutIndex = Out(Reverse);
+    }
+    Wire(CutIndex, Pin(Entry, TEXT("Index")));
     auto* Stored = Store(Graph, Then(More), TEXT("ScanCurrent"), Pin(Entry, TEXT("Item")));
     auto* Point = Read(Graph, TEXT("ScanCurrent"));
     auto* Next = Call(Graph, Math::StaticClass(), TEXT("Add_IntInt"));
@@ -136,11 +169,21 @@ void RunChain(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, const TA
 
     auto* Ore = Read(Graph, TEXT("ScanOre"));
     auto* OreName = TextValue(Graph, Ore, TEXT("GetObjectName"), TEXT("Object"), System::StaticClass());
-    auto* CanDig = When(Graph, Advance, SampleOre(Graph, Terrain, Point, Ore));
+    auto* NeedsCut = SampleOre(Graph, Terrain, Point, Ore);
+    if (StockOnly)
+    {
+        auto* CoverFootprint = Call(Graph, Math::StaticClass(), TEXT("BooleanOR"));
+        Wire(FirstStockRound(Graph), Pin(CoverFootprint, TEXT("A")));
+        Wire(NeedsCut, Pin(CoverFootprint, TEXT("B")));
+        NeedsCut = Out(CoverFootprint);
+    }
+    auto* CanDig = When(Graph, Advance, NeedsCut);
     // Space adjacent terrain edits at the rate used by the complete diagnostic carve.
     auto* NextCarve = Call(Graph, Math::StaticClass(), TEXT("Add_FloatFloat"));
     Wire(Now, Pin(NextCarve, TEXT("A")));
-    Pin(NextCarve, TEXT("B"))->DefaultValue = FString::SanitizeFloat(SampleInterval);
+    Pin(NextCarve, TEXT("B"))->DefaultValue = Guest ? GuestCutInterval : FString::SanitizeFloat(SampleInterval);
     auto* Reserved = Store(Graph, CanDig, TEXT("NextCarveAt"), Out(NextCarve));
-    ApplyMask(Graph, Reserved, Terrain, Point, OreName, Masks);
+    if (Guest) ApplyGuestCut(Graph, Reserved, Terrain, Point);
+    else if (StockOnly) ApplyStockCut(Graph, Reserved, Terrain, Point);
+    else ApplyMask(Graph, Reserved, Terrain, Point, OreName, Masks);
 }

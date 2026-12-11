@@ -4,7 +4,10 @@
 #include "Engine/DataAsset.h"
 #include "GameFramework/Actor.h"
 #include "VeinCSGTypes.h"
+#include "VeinCoopTypes.h"
 #include "VeinTerrainTypes.generated.h"
+
+class UStaticMesh;
 
 UENUM(BlueprintType)
 enum class ELandscapeCellFilter : uint8
@@ -68,6 +71,10 @@ class UTerrainMaterial : public UTerrainMaterialCore
 public:
     UPROPERTY(BlueprintReadWrite)
     int32 HitsNeededToMine = 0;
+
+    // Match the terrain material to the original inventory row.
+    UPROPERTY(BlueprintReadOnly)
+    UResourceData* ResourceData = nullptr;
 };
 
 UCLASS(Blueprintable)
@@ -78,6 +85,10 @@ class ADeepCSGWorld : public AActor
 public:
     UPROPERTY(BlueprintReadWrite, Transient)
     FTerrainLateJoinData LateJoinData;
+
+    // Resolve the original replacement material on every peer.
+    UPROPERTY(BlueprintReadOnly)
+    UTerrainMaterial* EmptyTerrainMaterial = nullptr;
 
     // Read the first CSG cell matching the requested terrain filter.
     UFUNCTION(BlueprintCallable, BlueprintPure)
@@ -92,7 +103,25 @@ public:
     UFUNCTION(BlueprintCallable, BlueprintPure)
     bool IsPointInsideTerrain(const FVector& Pos) const { return false; }
 
+    // Resolve readiness before using the original player status channel.
+    UFUNCTION(BlueprintCallable, BlueprintPure)
+    bool InitialGenerationDone() const { return false; }
+
+    // Report the amount of this ore that still occupies the generated terrain.
+    UFUNCTION(BlueprintCallable)
+    float FindTotalVolumeOfMaterialInWorld(UTerrainMaterial* Material) { return 0.0f; }
+
+    // Commit queued terrain edits before another game-thread operation can enter.
+    UFUNCTION(BlueprintCallable)
+    void BaseLayerCommit(bool blocking, bool scheduleTesselation) {}
+
     // Apply a stock CSG builder operation using the supplied class and transform.
     UFUNCTION(BlueprintCallable)
     void CarveWithCSGBuild(TSubclassOf<ACSGBuilder> CSGModel, const FTransform& Transform) {}
+
+    // Submit a synchronized stock collider carve with the finest stock cell size.
+    UFUNCTION(BlueprintCallable)
+    void CarveWithMeshUsingTransform(UStaticMesh* StaticMesh, UTerrainMaterial* Material,
+        ECarveFilterType CarveFilter, const FTransform& Transform, float ExpensiveNoise,
+        EPreciousMaterialOptions Precious, CarveOptionsCellSize CarverSize) {}
 };

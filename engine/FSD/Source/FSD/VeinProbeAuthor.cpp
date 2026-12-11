@@ -7,6 +7,7 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/SCS_Node.h"
 #include "Engine/SimpleConstructionScript.h"
+#include "Engine/StaticMesh.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/SaveGame.h"
@@ -50,6 +51,8 @@ constexpr TCHAR ReceiptPath[] = TEXT("/Game/VeinMinerProbe/SG_VeinProbe");
 constexpr TCHAR GoldMaskPath[] = TEXT("/Game/VeinMinerProbe/BP_GoldMask");
 // Gameplay packages use their own stable namespace and only these stock wall ores.
 constexpr TCHAR GameplayPath[] = TEXT("/Game/VeinMiner/InitCave");
+// The co-op worker runs on the authority and has no replication channel.
+constexpr TCHAR CoopSeatPath[] = TEXT("/Game/VeinMiner/BP_VeinGuestSeat");
 constexpr const TCHAR* OreNames[] = {
     TEXT("Gold"), TEXT("Nitra"), TEXT("Generic_Morkite"), TEXT("Hollomite"),
     TEXT("Bismor"), TEXT("Croppa"), TEXT("Magnite"), TEXT("Dystrum")
@@ -272,11 +275,16 @@ UEdGraphPin* SampleInterior(UEdGraph* Graph, UEdGraphPin* Label, UEdGraphPin* Te
 }
 
 #include "VeinTopologyAuthor.inl"
+#include "VeinStockCutAuthor.inl"
+UEdGraphPin* CoopCast(UEdGraph* Graph, UEdGraphPin* Object, UClass* Type);
+UK2Node_MacroInstance* ForEachMapping(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Array);
+#include "VeinGuestCutAuthor.inl"
 #include "VeinChainProbe.inl"
 #include "VeinGameplayAuthor.inl"
+#include "VeinCoopAuthor.inl"
 
-// Observe the exact native carve stream independently of the selected target.
-void RecordCarve(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UClass* SaveClass)
+// Observe each new native carve so several dwarves can remove ore in the same tick.
+void RecordCarve(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UClass* SaveClass, UEdGraphPin* Digger = nullptr)
 {
     auto* State = Break(Graph, FTerrainLateJoinData::StaticStruct(),
         Read(Graph, TEXT("LateJoinData"), ADeepCSGWorld::StaticClass(), Terrain));
@@ -289,9 +297,20 @@ void RecordCarve(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UClas
     auto* New = When(Graph, Exec, Out(Greater));
     auto* Last = Call(Graph, UKismetArrayLibrary::StaticClass(), TEXT("Array_LastIndex"));
     Wire(Array, Pin(Last, TEXT("TargetArray")));
+    auto* Macros = LoadObject<UBlueprint>(nullptr, TEXT("/Engine/EditorBlueprintResources/StandardMacros.StandardMacros"));
+    auto** Definition = Macros->MacroGraphs.FindByPredicate([](const UEdGraph* Item) {
+        return Item && Item->GetFName() == TEXT("ForLoop");
+    });
+    check(Definition);
+    auto* Loop = Node<UK2Node_MacroInstance>(Graph);
+    Loop->SetMacroGraph(*Definition);
+    Loop->AllocateDefaultPins();
+    Wire(New, Pin(Loop, TEXT("execute")));
+    Wire(Read(Graph, TEXT("ObservedCarves")), Pin(Loop, TEXT("FirstIndex")));
+    Wire(Out(Last), Pin(Loop, TEXT("LastIndex")));
     auto* Entry = Call(Graph, UKismetArrayLibrary::StaticClass(), TEXT("Array_Get"));
     Wire(Array, Pin(Entry, TEXT("TargetArray")));
-    Wire(Out(Last), Pin(Entry, TEXT("Index")));
+    Wire(Pin(Loop, TEXT("Index")), Pin(Entry, TEXT("Index")));
     auto* Op = Break(Graph, FPickaxeDigOperationData::StaticStruct(), Pin(Entry, TEXT("Item")));
     auto* Number = TextValue(Graph, Pin(Op, TEXT("OperationNumber")), TEXT("Conv_IntToString"), TEXT("InInt"));
     auto* Miner = TextValue(Graph, Pin(Op, TEXT("Miner")), TEXT("GetObjectName"), TEXT("Object"), System::StaticClass());
@@ -299,9 +318,9 @@ void RecordCarve(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UClas
     Label = Append(Graph, Append(Graph, Label, TEXT("_")), nullptr, Miner);
     auto* Size = TextValue(Graph, Pin(Op, TEXT("DigSize")), TEXT("Conv_FloatToString"), TEXT("InFloat"));
     Label = Append(Graph, Append(Graph, Label, TEXT("_size-")), nullptr, Size);
-    auto* Verified = SaveClass ? Record(Graph, New, SaveClass, Label) : New;
-    auto* Recorded = Store(Graph, Verified, TEXT("ObservedCarves"), Out(Length));
-    ObserveBreak(Graph, Recorded, Op);
+    auto* Body = Pin(Loop, TEXT("LoopBody"));
+    ObserveBreak(Graph, SaveClass ? Record(Graph, Body, SaveClass, Label) : Body, Op, Digger);
+    Store(Graph, Pin(Loop, TEXT("Completed")), TEXT("ObservedCarves"), Out(Length));
 }
 
 // Record the aimed material and interior query results while holding F8.
@@ -450,26 +469,70 @@ void Generate()
     Save(BP, true);
 }
 
-// Author the eight material masks and unify all gameplay in the host initializer.
-void GenerateGameplay()
+// Build a nonreplicated host worker that observes one guest and credits that guest's stock bag.
+UClass* GenerateGuestSeat(const TArray<FVeinMask>& Ores)
+{
+    auto* BP = Create(CoopSeatPath, AActor::StaticClass());
+    TopologyMembers(BP, true);
+    ChainMembers(BP);
+    StockCutMembers(BP);
+    GuestCutMembers(BP);
+    FEdGraphPinType Text;
+    Text.PinCategory = K2::PC_String;
+    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("CoopLastLabel"), Text));
+    FEdGraphPinType Counter;
+    Counter.PinCategory = K2::PC_Int;
+    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("ObservedCarves"), Counter));
+    auto* Graph = FBlueprintEditorUtils::FindEventGraph(BP);
+    auto* Tick = Event(Graph, TEXT("ReceiveTick"));
+    auto* Owner = CoopCast(Graph, Out(Call(Graph, AActor::StaticClass(), TEXT("GetOwner"))), AFSDPlayerState::StaticClass());
+    auto* Digger = Read(Graph, TEXT("PlayerCharacter"), AFSDPlayerState::StaticClass(), Owner);
+    auto* FindTerrain = Call(Graph, Game::StaticClass(), TEXT("GetActorOfClass"), Then(Tick));
+    GetDefault<K2>()->TrySetDefaultObject(*Pin(FindTerrain, TEXT("ActorClass")), ADeepCSGWorld::StaticClass());
+    auto* Terrain = CoopCast(Graph, Out(FindTerrain), ADeepCSGWorld::StaticClass());
+    auto* Ready = Node<UK2Node_ExecutionSequence>(Graph);
+    Ready->AllocateDefaultPins();
+    Wire(When(Graph, Then(FindTerrain), Valid(Graph, Terrain)), Pin(Ready, TEXT("execute")));
+    UpdateGuestReward(Graph, Ready->GetThenPinGivenIndex(0), Owner);
+    auto* Update = Node<UK2Node_ExecutionSequence>(Graph);
+    Update->AllocateDefaultPins();
+    for (int32 Index = 0; Index < 3; ++Index) Update->AddInputPin();
+    Wire(When(Graph, When(Graph, Ready->GetThenPinGivenIndex(1), Valid(Graph, Owner)), Valid(Graph, Digger)), Pin(Update, TEXT("execute")));
+    auto* Watch = When(Graph, Update->GetThenPinGivenIndex(0), Read(Graph, TEXT("ArmedForBreak")));
+    RecordCarve(Graph, Watch, Terrain, nullptr, Digger);
+    ConfirmBreak(Graph, Update->GetThenPinGivenIndex(1), Terrain, nullptr, true, true);
+    RunChain(Graph, Update->GetThenPinGivenIndex(2), Terrain, Ores, nullptr, true, true);
+    auto* Available = Call(Graph, Math::StaticClass(), TEXT("Not_PreBool"));
+    Wire(HasGuestCredit(Graph), Pin(Available, TEXT("A")));
+    PrepareCoopSeat(Graph, When(Graph, Update->GetThenPinGivenIndex(3), Out(Available)), Terrain, Owner, Digger, Ores);
+    RunTopology(Graph, Update->GetThenPinGivenIndex(4), Terrain, nullptr, true);
+    Save(BP, true);
+    return BP->GeneratedClass;
+}
+
+// Author the stable host behavior and optionally add guest intent and settlement.
+void GenerateGameplay(bool StockOnly, bool Coop)
 {
     TArray<FVeinMask> Masks;
     for (const auto* OreName : OreNames)
     {
         const FString Path = GameplayMaskPath(OreName);
-        Masks.Add({FString(TEXT("TM_")) + OreName, GenerateMask(*Path, OreName)});
+        Masks.Add({FString(TEXT("TM_")) + OreName, StockOnly ? nullptr : GenerateMask(*Path, OreName)});
     }
     auto* BP = Create(GameplayPath, AActor::StaticClass());
-    TopologyMembers(BP);
+    TopologyMembers(BP, StockOnly);
     ChainMembers(BP);
     InputMembers(BP);
+    if (StockOnly) StockCutMembers(BP);
+    if (Coop) CoopMembers(BP);
+    auto* SeatClass = Coop ? GenerateGuestSeat(Masks) : nullptr;
     FEdGraphPinType IntType;
     IntType.PinCategory = K2::PC_Int;
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("ObservedCarves"), IntType));
     auto* Graph = FBlueprintEditorUtils::FindEventGraph(BP);
     auto* Tick = Event(Graph, TEXT("ReceiveTick"));
     auto* Host = Out(Call(Graph, System::StaticClass(), TEXT("IsServer")));
-    auto* FindTerrain = Call(Graph, Game::StaticClass(), TEXT("GetActorOfClass"), When(Graph, Then(Tick), Host));
+    auto* FindTerrain = Call(Graph, Game::StaticClass(), TEXT("GetActorOfClass"), Coop ? Then(Tick) : When(Graph, Then(Tick), Host));
     GetDefault<K2>()->TrySetDefaultObject(*Pin(FindTerrain, TEXT("ActorClass")), ADeepCSGWorld::StaticClass());
     auto* CastTerrain = Node<UK2Node_DynamicCast>(Graph);
     CastTerrain->TargetType = ADeepCSGWorld::StaticClass();
@@ -478,25 +541,48 @@ void GenerateGameplay()
     Wire(Out(FindTerrain), CastTerrain->GetCastSourcePin());
     auto* Terrain = CastTerrain->GetCastResultPin();
     auto* Eligible = When(Graph, Then(FindTerrain), Valid(Graph, Terrain));
+    if (Coop)
+    {
+        auto* NetSide = Node<UK2Node_IfThenElse>(Graph);
+        NetSide->AllocateDefaultPins();
+        Wire(Eligible, Pin(NetSide, TEXT("execute")));
+        Wire(Host, Pin(NetSide, TEXT("Condition")));
+        UpdateCoopClient(Graph, Pin(NetSide, TEXT("else")), Terrain, Masks);
+        auto* HostSteps = Node<UK2Node_ExecutionSequence>(Graph);
+        HostSteps->AllocateDefaultPins();
+        Wire(Then(NetSide), Pin(HostSteps, TEXT("execute")));
+        UpdateCoopHost(Graph, HostSteps->GetThenPinGivenIndex(0), Terrain, SeatClass);
+        Eligible = HostSteps->GetThenPinGivenIndex(1);
+    }
     auto* Update = Node<UK2Node_ExecutionSequence>(Graph);
     Update->AllocateDefaultPins();
     Update->AddInputPin();
     Update->AddInputPin();
     Update->AddInputPin();
-    Wire(AllowGameplay(Graph, Eligible), Pin(Update, TEXT("execute")));
+    Wire(StockOnly ? Eligible : AllowGameplay(Graph, Eligible), Pin(Update, TEXT("execute")));
     auto* Watch = When(Graph, Update->GetThenPinGivenIndex(0), Read(Graph, TEXT("ArmedForBreak")));
     RecordCarve(Graph, Watch, Terrain, nullptr);
-    ConfirmBreak(Graph, Update->GetThenPinGivenIndex(1), Terrain, nullptr);
-    RunChain(Graph, Update->GetThenPinGivenIndex(2), Terrain, Masks, nullptr);
+    ConfirmBreak(Graph, Update->GetThenPinGivenIndex(1), Terrain, nullptr, StockOnly);
+    RunChain(Graph, Update->GetThenPinGivenIndex(2), Terrain, Masks, nullptr, StockOnly);
     UpdateGameplayInput(Graph, Update->GetThenPinGivenIndex(3), Terrain, Masks);
-    RunTopology(Graph, Update->GetThenPinGivenIndex(4), Terrain, nullptr);
-    RestoreOnEndPlay(Graph, Then(Event(Graph, TEXT("ReceiveEndPlay"))));
+    RunTopology(Graph, Update->GetThenPinGivenIndex(4), Terrain, nullptr, StockOnly);
+    auto* End = Then(Event(Graph, TEXT("ReceiveEndPlay")));
+    if (Coop)
+    {
+        auto* Cleanup = Node<UK2Node_ExecutionSequence>(Graph);
+        Cleanup->AllocateDefaultPins();
+        Wire(End, Pin(Cleanup, TEXT("execute")));
+        RestoreOnEndPlay(Graph, Cleanup->GetThenPinGivenIndex(0));
+        auto* PC = CoopController(Graph);
+        RestoreCoopLabel(Graph, Cleanup->GetThenPinGivenIndex(1), PC, CoopState(Graph, PC));
+    }
+    else RestoreOnEndPlay(Graph, End);
     Save(BP, true);
     SaveGameplayDefaults(BP);
 }
 
 // Pass only the probe's owned assets to MINT's mod registry.
-bool FilterRegistry(const FString& InputPath, const FString& OutputPath, bool Gameplay)
+bool FilterRegistry(const FString& InputPath, const FString& OutputPath, bool Gameplay, bool StockOnly, bool Coop)
 {
     TUniquePtr<FArchive> Input(IFileManager::Get().CreateFileReader(*InputPath));
     FAssetRegistryState State;
@@ -505,7 +591,9 @@ bool FilterRegistry(const FString& InputPath, const FString& OutputPath, bool Ga
     if (Gameplay)
     {
         Packages.Add(FName(GameplayPath));
-        for (const auto* OreName : OreNames) Packages.Add(FName(*GameplayMaskPath(OreName)));
+        if (Coop) Packages.Add(FName(CoopSeatPath));
+        if (!StockOnly)
+            for (const auto* OreName : OreNames) Packages.Add(FName(*GameplayMaskPath(OreName)));
     }
     else Packages = {FName(InitPath), FName(ReceiptPath), FName(GoldMaskPath)};
     FAssetRegistrySerializationOptions Options;
@@ -526,12 +614,14 @@ int32 UVeinProbeAuthorCommandlet::Main(const FString& Params)
 {
     FString Input;
     FString Output;
-    const bool Gameplay = FParse::Param(*Params, TEXT("Gameplay"));
+    const bool Coop = FParse::Param(*Params, TEXT("Coop"));
+    const bool StockOnly = Coop || FParse::Param(*Params, TEXT("HostOnly"));
+    const bool Gameplay = StockOnly || FParse::Param(*Params, TEXT("Gameplay"));
     if (FParse::Value(*Params, TEXT("RegistryInput="), Input))
     {
-        return FParse::Value(*Params, TEXT("RegistryOutput="), Output) && FilterRegistry(Input, Output, Gameplay) ? 0 : 1;
+        return FParse::Value(*Params, TEXT("RegistryOutput="), Output) && FilterRegistry(Input, Output, Gameplay, StockOnly, Coop) ? 0 : 1;
     }
-    if (Gameplay) GenerateGameplay();
+    if (Gameplay) GenerateGameplay(StockOnly, Coop);
     else Generate();
     UE_LOG(LogTemp, Display, TEXT("VEIN_MINER_PROBE_GENERATED"));
     return 0;

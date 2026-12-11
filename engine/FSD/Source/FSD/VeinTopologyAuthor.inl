@@ -3,15 +3,21 @@
 // Keep the probe limited to the original fixture's sample scale and maximum work.
 constexpr TCHAR LastSample[] = TEXT("6144");
 constexpr TCHAR DefaultMemberLimit[] = TEXT("320");
+constexpr TCHAR StockMemberLimit[] = TEXT("640");
 constexpr TCHAR UpperMemberLimit[] = TEXT("1024");
 constexpr TCHAR PointRayLength[] = TEXT("0.2");
 constexpr const TCHAR* NeighborOffsets[] = {
     TEXT("28,0,0"), TEXT("-28,0,0"), TEXT("0,28,0"),
     TEXT("0,-28,0"), TEXT("0,0,28"), TEXT("0,0,-28")
 };
+// Sample more densely for the stock writer, whose finer cuts can overlap neighboring points.
+constexpr const TCHAR* StockNeighborOffsets[] = {
+    TEXT("24,0,0"), TEXT("-24,0,0"), TEXT("0,24,0"),
+    TEXT("0,-24,0"), TEXT("0,0,24"), TEXT("0,0,-24")
+};
 
 // Define the probe's input fields and reusable frontier/result arrays.
-void TopologyMembers(UBlueprint* BP)
+void TopologyMembers(UBlueprint* BP, bool StockOnly = false)
 {
     FEdGraphPinType Trigger;
     Trigger.PinCategory = K2::PC_Boolean;
@@ -24,7 +30,7 @@ void TopologyMembers(UBlueprint* BP)
 
     FEdGraphPinType Count;
     Count.PinCategory = K2::PC_Int;
-    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("MaxChainCells"), Count, DefaultMemberLimit));
+    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("MaxChainCells"), Count, StockOnly ? StockMemberLimit : DefaultMemberLimit));
 
     FEdGraphPinType Vector;
     Vector.PinCategory = K2::PC_Struct;
@@ -99,7 +105,7 @@ UEdGraphPin* AddPosition(UEdGraph* Graph, UEdGraphPin* Left, UEdGraphPin* Right,
 }
 
 // Expand six face-connected neighbors only after confirming the current material.
-void RunTopology(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UClass* SaveClass)
+void RunTopology(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UClass* SaveClass, bool StockOnly = false)
 {
     auto* Requested = When(Graph, Exec, Read(Graph, TEXT("ScanRequested")));
     auto* Reset = Node<UK2Node_VariableSet>(Graph);
@@ -140,7 +146,7 @@ void RunTopology(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UClas
     auto* Point = AddPosition(Graph, Read(Graph, TEXT("ScanSeed")), Current);
     auto* Mine = When(Graph, Stored, SampleOre(Graph, Terrain, Point, Ore));
     auto* Add = AddSample(Graph, Mine, TEXT("ScanMatches"), Point);
-    for (const auto* Offset : NeighborOffsets)
+    for (const auto* Offset : (StockOnly ? StockNeighborOffsets : NeighborOffsets))
     {
         Add = AddSample(Graph, Add, TEXT("ScanFrontier"), AddPosition(Graph, Current, nullptr, Offset));
     }
