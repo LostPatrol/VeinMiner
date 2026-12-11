@@ -1,7 +1,7 @@
 <!-- Explain how to install, configure and build Vein Miner. -->
 # Vein Miner
 
-![Vein Miner cover with a pickaxe and a Nitra vein](docs/media/cover.jpg)
+![Vein Miner cover with a pickaxe and a Nitra vein](docs/media/cover.png)
 
 A Deep Rock Galactic mod for chain-mining connected ore with the pickaxe. Hold the grave/tilde key and use the left mouse button. The chain starts when the pickaxe first removes ore from the deposit. On a fresh deposit this normally happens on the first swing for Nitra and Morkite and the second swing for Gold, Hollomite, Bismor, Croppa, Magnite and Dystrum.
 
@@ -33,5 +33,3 @@ Run `pwsh -File scripts/Build-Probe.ps1 -Coop` on Windows with PowerShell 7.4, U
 The release uses stock terrain cuts that can remove a narrow layer of nearby rock or adjacent ore. The source also includes `-HostOnly` for the experimental host-only variant and `-Gameplay` for the original matched-install variant.
 
 Source is available under the MIT License. Deep Rock Galactic and its game assets belong to their respective owners.
-
-Cover captures from the [Official Deep Rock Galactic Wiki](https://deeprockgalactic.wiki.gg/wiki/File:Nitra.jpg) and the [Steam Community Scout guide](https://steamcommunity.com/sharedfiles/filedetails/?id=3017311661).
