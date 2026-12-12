@@ -3,11 +3,11 @@
 
 ![Vein Miner cover with a pickaxe and a Nitra vein](docs/media/cover.png)
 
-Hold the grave/tilde key and left-click to mine connected ore in Deep Rock Galactic. A chain begins when your pickaxe first breaks ore. On a fresh vein, that usually takes one swing for Nitra and Morkite or two for Gold, Hollomite, Bismor, Croppa, Magnite and Dystrum.
+Hold the grave/tilde key and use your normal pickaxe control to mine connected ore in Deep Rock Galactic. A chain begins when your pickaxe first breaks ore. On a fresh vein, that usually takes one swing for Nitra and Morkite or two for Gold, Hollomite, Bismor, Croppa, Magnite and Dystrum.
 
 ![One pickaxe swing starts a Nitra chain in an ice cave](docs/media/chain-mining.gif)
 
-*One swing on a test vein of Nitra, recorded in game with the HUD hidden. The backpack held 8.31 Nitra afterward, with no loose Nitra on the ground.*
+*An earlier build mining a test vein in game with the HUD hidden. One swing put 8.31 Nitra in the backpack and left no loose Nitra on the ground. The current build uses rounded cuts.*
 
 ## Install
 
@@ -15,7 +15,7 @@ Download a ZIP from [GitHub releases](https://github.com/LostPatrol/VeinMiner/re
 
 **The host must install the Pak. Guest installation is optional.** Guests with the same Pak can start chains. Guests using the original game can join, mine normally, and see the synchronized terrain.
 
-The host runs each chain. Stock terrain cuts can also remove a thin layer of rock or neighboring ore. The chain follows only the original ore type.
+The host runs each chain. Rounded cuts can also remove nearby rock or neighboring ore. The chain follows only the original ore type.
 
 The swing that breaks the ore works as usual. After that, the chain puts all supported ore it removes directly into the triggering miner's backpack, including any clipped from a neighboring vein. This works in solo play and for both hosts and guests. The chain keeps going with a full backpack. Only overflow drops where the chain started, so anyone can pick it up.
 
@@ -26,7 +26,7 @@ The swing that breaks the ore works as usual. After that, the chain puts all sup
 With [Mod Hub](https://mod.io/g/drg/m/mod-hub) installed, press **H** in the Space Rig or a mission and open **Vein Miner → Settings**.
 
 - **Activation key** defaults to the grave/tilde key. Click the binding and press the key you want.
-- **Toggle mode** is off by default. Turn it on to switch modes with a tap. A **VEIN MINER** label below the crosshair shows when left-click is mapped to mining. Tap the key again and release the mouse button to restore firing.
+- **Toggle mode** is off by default. Turn it on to arm or disarm chain mining with a tap. A **VEIN MINER** label below the crosshair shows when it’s armed. In both modes your fire and pickaxe controls stay unchanged.
 - **Max chain cells** under **Host settings** defaults to 640 and accepts 1–1024 terrain sample points per chain. The host's limit applies to all chains in the lobby.
 
 Select **Apply** to save your preferences on this machine. Changes also apply in the current mission. Each player with the Pak can choose their own key and activation mode. Mod Hub is optional for gameplay.

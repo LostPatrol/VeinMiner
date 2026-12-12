@@ -148,7 +148,7 @@ void UpdateCoopHost(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UC
     Wire(Seat, Pin(Remember, TEXT("NewItem")));
 }
 
-// Find a compatible host before redirecting this guest's controls or sending any intent.
+// Only send mining intent to a compatible host.
 void UpdateCoopClient(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, const TArray<FVeinMask>& Ores)
 {
     auto* PC = CoopController(Graph);
@@ -166,11 +166,8 @@ void UpdateCoopClient(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, 
     Connected->AllocateDefaultPins();
     Wire(Pin(Loop, TEXT("Completed")), Pin(Connected, TEXT("execute")));
     Wire(Read(Graph, TEXT("CoopHostVisible")), Pin(Connected, TEXT("Condition")));
-    auto* Off = Node<UK2Node_ExecutionSequence>(Graph);
-    Off->AllocateDefaultPins();
-    Wire(Pin(Connected, TEXT("else")), Pin(Off, TEXT("execute")));
-    RestoreOnEndPlay(Graph, Off->GetThenPinGivenIndex(0));
-    RestoreCoopLabel(Graph, Off->GetThenPinGivenIndex(1), PC, Own);
+    auto* Off = StoreLiteral(Graph, Pin(Connected, TEXT("else")), TEXT("ActivationLatched"), TEXT("false"));
+    RestoreCoopLabel(Graph, StoreLiteral(Graph, Off, TEXT("ArmedForBreak"), TEXT("false")), PC, Own);
 
     auto* Steps = Node<UK2Node_ExecutionSequence>(Graph);
     Steps->AllocateDefaultPins();

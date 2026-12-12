@@ -1,4 +1,4 @@
-// Author a local, non-interactive indicator for the persistent left-click redirect.
+// Author a local, non-interactive indicator for toggled chain mining.
 
 // The cave owns the indicator even if Mod Hub is absent.
 constexpr TCHAR ModeBadgePath[] = TEXT("/Game/VeinMiner/WBP_VeinMode");
@@ -38,12 +38,12 @@ void ClearModeBadge(UEdGraph* Graph, UEdGraphPin* Exec)
     StoreLiteral(Graph, Then(Remove), TEXT("ModeBadge"), TEXT(""));
 }
 
-// Follow the actual input mapping so a held mouse button cannot hide the warning too early.
+// Reflect the current toggle, independently of mouse input.
 void UpdateModeBadge(UEdGraph* Graph, UEdGraphPin* Exec, UClass* BadgeClass)
 {
     auto* Active = Call(Graph, Math::StaticClass(), TEXT("BooleanAND"));
     Wire(Read(Graph, TEXT("ToggleActivation")), Pin(Active, TEXT("A")));
-    Wire(Read(Graph, TEXT("InputRedirected")), Pin(Active, TEXT("B")));
+    Wire(Read(Graph, TEXT("ActivationLatched")), Pin(Active, TEXT("B")));
     auto* Mode = VeinBranch(Graph, Exec, Out(Active));
     ClearModeBadge(Graph, Pin(Mode, TEXT("else")));
     auto* Created = VeinBranch(Graph, Then(Mode), Valid(Graph, Read(Graph, TEXT("ModeBadge"))));

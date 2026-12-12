@@ -11,7 +11,6 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/SaveGame.h"
-#include "GameFramework/InputSettings.h"
 #include "K2Node_BreakStruct.h"
 #include "K2Node_CallArrayFunction.h"
 #include "K2Node_ClassDynamicCast.h"
@@ -620,7 +619,6 @@ void GenerateGameplay(bool StockOnly, bool Coop)
     RunChain(Graph, Update->GetThenPinGivenIndex(2), Terrain, Masks, nullptr, LocalState);
     UpdateGameplayInput(Graph, Update->GetThenPinGivenIndex(3), Terrain, Masks);
     RunTopology(Graph, Update->GetThenPinGivenIndex(4), Terrain, nullptr, StockOnly);
-    auto* End = Then(Event(Graph, TEXT("ReceiveEndPlay")));
     if (Coop)
     {
         auto* Begin = Then(Event(Graph, TEXT("ReceiveBeginPlay")));
@@ -633,14 +631,11 @@ void GenerateGameplay(bool StockOnly, bool Coop)
 
         auto* Cleanup = Node<UK2Node_ExecutionSequence>(Graph);
         Cleanup->AllocateDefaultPins();
-        Cleanup->AddInputPin();
-        ClearModeBadge(Graph, Cleanup->GetThenPinGivenIndex(2));
-        Wire(End, Pin(Cleanup, TEXT("execute")));
-        RestoreOnEndPlay(Graph, Cleanup->GetThenPinGivenIndex(0));
+        Wire(Then(Event(Graph, TEXT("ReceiveEndPlay"))), Pin(Cleanup, TEXT("execute")));
+        ClearModeBadge(Graph, Cleanup->GetThenPinGivenIndex(0));
         auto* PC = CoopController(Graph);
         RestoreCoopLabel(Graph, Cleanup->GetThenPinGivenIndex(1), PC, CoopState(Graph, PC));
     }
-    else RestoreOnEndPlay(Graph, End);
     Save(BP, true);
     SaveGameplayDefaults(BP);
     if (Coop) GenerateHubAssets(BP->GeneratedClass, SettingsClass);

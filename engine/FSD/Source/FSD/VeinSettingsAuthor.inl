@@ -78,7 +78,7 @@ void ReadSettingsIntoCave(UEdGraph* Graph, UEdGraphPin* Exec, UClass* SaveClass,
     for (const auto* Field : SettingsFields)
         Apply = Store(Graph, Apply, Field, Read(Graph, Field, SaveClass, Saved));
 
-    // Reset the hotkey and restore the fire mapping on the next safe gameplay tick.
+    // Applying settings never turns on chain mining by itself.
     Apply = StoreLiteral(Graph, Apply, TEXT("ActivationLatched"), TEXT("false"));
     Apply = StoreLiteral(Graph, Apply, TEXT("ArmedForBreak"), TEXT("false"));
     auto* Host = Out(Call(Graph, System::StaticClass(), TEXT("IsServer")));

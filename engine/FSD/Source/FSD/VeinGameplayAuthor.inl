@@ -1,16 +1,16 @@
-// Author the host's activation state, temporary input redirect and pre-hit ore snapshot.
+// Author local activation and pre-hit ore tracking without modifying the player's bindings.
 
 // Use the stock pickaxe's practical targeting range and an interior seed behind the hit.
 constexpr TCHAR GameplayAimRange[] = TEXT("225.0");
 constexpr TCHAR GameplaySeedOffset[] = TEXT("-8.0");
 constexpr TCHAR AimChangeSquared[] = TEXT("400.0");
 
-// Declare editable physical input, latch state and the exact bindings to restore.
+// Keep the activation preference separate from the current mission state.
 void InputMembers(UBlueprint* BP)
 {
     FEdGraphPinType Bool;
     Bool.PinCategory = K2::PC_Boolean;
-    for (const auto* Name : {TEXT("ToggleActivation"), TEXT("ActivationLatched"), TEXT("InputRedirected"), TEXT("AddedMineBinding")})
+    for (const auto* Name : {TEXT("ToggleActivation"), TEXT("ActivationLatched")})
     {
         check(FBlueprintEditorUtils::AddMemberVariable(BP, Name, Bool));
     }
@@ -19,13 +19,6 @@ void InputMembers(UBlueprint* BP)
     Key.PinCategory = K2::PC_Struct;
     Key.PinSubCategoryObject = TBaseStructure<FKey>::Get();
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("ActivationKey"), Key));
-    FEdGraphPinType Mapping;
-    Mapping.PinCategory = K2::PC_Struct;
-    Mapping.PinSubCategoryObject = FInputActionKeyMapping::StaticStruct();
-    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("LeftMineBinding"), Mapping));
-    Mapping.ContainerType = EPinContainerType::Array;
-    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("CurrentFireBindings"), Mapping));
-    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("SavedFireBindings"), Mapping));
     for (auto& Member : BP->NewVariables)
     {
         if (Member.VarName == TEXT("ActivationKey") || Member.VarName == TEXT("ToggleActivation") ||
@@ -36,23 +29,21 @@ void InputMembers(UBlueprint* BP)
     }
 }
 
-// Save the physical default key and the in-memory stock Mine mapping.
+// Save the physical default key without changing the stock Mine action.
 void SaveGameplayDefaults(UBlueprint* BP)
 {
     UClass* Class = BP->GeneratedClass;
     auto* Defaults = CastChecked<AActor>(Class->GetDefaultObject());
     Defaults->PrimaryActorTick.TickInterval = 0.0f;
     auto* Key = FindFProperty<FStructProperty>(Class, TEXT("ActivationKey"));
-    auto* Mapping = FindFProperty<FStructProperty>(Class, TEXT("LeftMineBinding"));
     *Key->ContainerPtrToValuePtr<FKey>(Defaults) = EKeys::Tilde;
-    *Mapping->ContainerPtrToValuePtr<FInputActionKeyMapping>(Defaults) = FInputActionKeyMapping(TEXT("Mine"), EKeys::LeftMouseButton);
     auto* Package = BP->GetOutermost();
     Package->MarkPackageDirty();
     check(UPackage::SavePackage(Package, BP, RF_Public | RF_Standalone,
         *FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension())));
 }
 
-// Resolve a typed foreach node for an action mapping array.
+// Resolve a typed foreach node for a Blueprint array.
 UK2Node_MacroInstance* ForEachMapping(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Array)
 {
     auto* Macros = LoadObject<UBlueprint>(nullptr, TEXT("/Engine/EditorBlueprintResources/StandardMacros.StandardMacros"));
@@ -66,72 +57,6 @@ UK2Node_MacroInstance* ForEachMapping(UEdGraph* Graph, UEdGraphPin* Exec, UEdGra
     Wire(Exec, Pin(Result, TEXT("Exec")));
     Wire(Array, Pin(Result, TEXT("Array")));
     return Result;
-}
-
-// Get all current mappings for an original action before changing the input table.
-UEdGraphPin* ActionMappings(UEdGraph* Graph, UEdGraphPin* Settings, const TCHAR* Name)
-{
-    auto* Query = Call(Graph, UInputSettings::StaticClass(), TEXT("GetActionMappingByName"), nullptr, Settings);
-    Pin(Query, TEXT("InActionName"))->DefaultValue = Name;
-    return Pin(Query, TEXT("OutMappings"));
-}
-
-// Apply a single mapping mutation and defer the key rebuild until the whole batch is done.
-UEdGraphPin* EditMapping(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Settings, UEdGraphPin* Value,
-    const TCHAR* Method)
-{
-    auto* Edit = Call(Graph, UInputSettings::StaticClass(), Method, Exec, Settings);
-    Wire(Value, Pin(Edit, TEXT("KeyMapping")));
-    Pin(Edit, TEXT("bForceRebuildKeymaps"))->DefaultValue = TEXT("false");
-    return Then(Edit);
-}
-
-// Restore the original left-click fire mappings without saving any project input defaults.
-void RestoreInput(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Settings)
-{
-    auto* Exit = Node<UK2Node_ExecutionSequence>(Graph);
-    Exit->AllocateDefaultPins();
-    Wire(Exec, Pin(Exit, TEXT("execute")));
-    auto* Added = When(Graph, Exit->GetThenPinGivenIndex(0), Read(Graph, TEXT("AddedMineBinding")));
-    EditMapping(Graph, Added, Settings, Read(Graph, TEXT("LeftMineBinding")), TEXT("RemoveActionMapping"));
-    auto* Loop = ForEachMapping(Graph, Exit->GetThenPinGivenIndex(1), Read(Graph, TEXT("SavedFireBindings")));
-    EditMapping(Graph, Pin(Loop, TEXT("LoopBody")), Settings, Pin(Loop, TEXT("Array Element")), TEXT("AddActionMapping"));
-    auto* Rebuild = Call(Graph, UInputSettings::StaticClass(), TEXT("ForceRebuildKeymaps"), Pin(Loop, TEXT("Completed")), Settings);
-    auto* Reset = StoreLiteral(Graph, Then(Rebuild), TEXT("AddedMineBinding"), TEXT("false"));
-    StoreLiteral(Graph, Reset, TEXT("InputRedirected"), TEXT("false"));
-}
-
-// Preserve and temporarily remove only the actor's original left-button Fire mappings.
-void RedirectInput(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Settings, UEdGraphPin* LeftButton)
-{
-    auto* Original = Store(Graph, Exec, TEXT("CurrentFireBindings"), ActionMappings(Graph, Settings, TEXT("Fire")));
-    auto* Reset = VectorArray(Graph, TEXT("Array_Clear"), TEXT("SavedFireBindings"), Original);
-    auto* Loop = ForEachMapping(Graph, Then(Reset), Read(Graph, TEXT("CurrentFireBindings")));
-    auto* Mapping = Pin(Loop, TEXT("Array Element"));
-    auto* Key = Break(Graph, FInputActionKeyMapping::StaticStruct(), Mapping);
-    auto* Match = Call(Graph, UKismetInputLibrary::StaticClass(), TEXT("EqualEqual_KeyKey"));
-    Wire(Pin(Key, TEXT("Key")), Pin(Match, TEXT("A")));
-    Wire(LeftButton, Pin(Match, TEXT("B")));
-    auto* Preserve = When(Graph, Pin(Loop, TEXT("LoopBody")), Out(Match));
-    auto* Saved = VectorArray(Graph, TEXT("Array_AddUnique"), TEXT("SavedFireBindings"), Preserve);
-    Wire(Mapping, Pin(Saved, TEXT("NewItem")));
-    EditMapping(Graph, Then(Saved), Settings, Mapping, TEXT("RemoveActionMapping"));
-
-    auto* Split = Node<UK2Node_ExecutionSequence>(Graph);
-    Split->AllocateDefaultPins();
-    Wire(Pin(Loop, TEXT("Completed")), Pin(Split, TEXT("execute")));
-    auto* Contains = Call(Graph, UKismetArrayLibrary::StaticClass(), TEXT("Array_Contains"));
-    Wire(ActionMappings(Graph, Settings, TEXT("Mine")), Pin(Contains, TEXT("TargetArray")));
-    auto* Mine = Read(Graph, TEXT("LeftMineBinding"));
-    Wire(Mine, Pin(Contains, TEXT("ItemToFind")));
-    auto* Missing = Call(Graph, Math::StaticClass(), TEXT("Not_PreBool"));
-    Wire(Out(Contains), Pin(Missing, TEXT("A")));
-    auto* Add = When(Graph, Split->GetThenPinGivenIndex(0), Out(Missing));
-    auto* Insert = EditMapping(Graph, Add, Settings, Mine, TEXT("AddActionMapping"));
-    StoreLiteral(Graph, Insert, TEXT("AddedMineBinding"), TEXT("true"));
-
-    auto* Rebuild = Call(Graph, UInputSettings::StaticClass(), TEXT("ForceRebuildKeymaps"), Split->GetThenPinGivenIndex(1), Settings);
-    StoreLiteral(Graph, Then(Rebuild), TEXT("InputRedirected"), TEXT("true"));
 }
 
 // Keep a custom physical key usable as either a held modifier or a session-only toggle.
@@ -233,40 +158,17 @@ void PrepareVein(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, const
     StoreLiteral(Graph, Arm, TEXT("ScanRequested"), TEXT("true"));
 }
 
-// Apply or restore the left-button redirect and track the current vein only while active.
+// Observe native pickaxe operations only. Leave fire and mining bound exactly as configured.
 void UpdateGameplayInput(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, const TArray<FVeinMask>& Masks)
 {
     auto* PC = Out(Call(Graph, Game::StaticClass(), TEXT("GetPlayerController")));
     auto* Updated = UpdateActivation(Graph, When(Graph, Exec, Valid(Graph, PC)), PC);
-    auto* Settings = Out(Call(Graph, UInputSettings::StaticClass(), TEXT("GetInputSettings")));
     auto* Mode = Node<UK2Node_IfThenElse>(Graph);
     Mode->AllocateDefaultPins();
     Wire(Updated, Pin(Mode, TEXT("execute")));
     Wire(Read(Graph, TEXT("ActivationLatched")), Pin(Mode, TEXT("Condition")));
-    auto* Left = Pin(Break(Graph, FInputActionKeyMapping::StaticStruct(), Read(Graph, TEXT("LeftMineBinding"))), TEXT("Key"));
-    auto* MouseHeld = Call(Graph, APlayerController::StaticClass(), TEXT("IsInputKeyDown"), nullptr, PC);
-    Wire(Left, Pin(MouseHeld, TEXT("Key")));
-    auto* Released = Call(Graph, Math::StaticClass(), TEXT("Not_PreBool"));
-    Wire(Out(MouseHeld), Pin(Released, TEXT("A")));
-    auto* NoActivation = StoreLiteral(Graph, Pin(Mode, TEXT("else")), TEXT("ArmedForBreak"), TEXT("false"));
-    auto* Restore = When(Graph, When(Graph, NoActivation, Out(Released)), Read(Graph, TEXT("InputRedirected")));
-    RestoreInput(Graph, Restore, Settings);
-
-    auto* Steps = Node<UK2Node_ExecutionSequence>(Graph);
-    Steps->AllocateDefaultPins();
-    Wire(Then(Mode), Pin(Steps, TEXT("execute")));
-    auto* NoRedirect = Call(Graph, Math::StaticClass(), TEXT("Not_PreBool"));
-    Wire(Read(Graph, TEXT("InputRedirected")), Pin(NoRedirect, TEXT("A")));
-    auto* Activate = When(Graph, When(Graph, Steps->GetThenPinGivenIndex(0), Out(Released)), Out(NoRedirect));
-    RedirectInput(Graph, Activate, Settings, Left);
-    PrepareVein(Graph, Steps->GetThenPinGivenIndex(1), Terrain, Masks);
-}
-
-// Cleanly return the local input table before a cave tears down.
-void RestoreOnEndPlay(UEdGraph* Graph, UEdGraphPin* Exec)
-{
-    auto* Settings = Out(Call(Graph, UInputSettings::StaticClass(), TEXT("GetInputSettings")));
-    RestoreInput(Graph, When(Graph, Exec, Read(Graph, TEXT("InputRedirected"))), Settings);
+    StoreLiteral(Graph, Pin(Mode, TEXT("else")), TEXT("ArmedForBreak"), TEXT("false"));
+    PrepareVein(Graph, Then(Mode), Terrain, Masks);
 }
 
 // Leave closed-lobby verification to the host because a stock peer cannot replay a custom CSG class.
@@ -290,7 +192,6 @@ UEdGraphPin* AllowGameplay(UEdGraph* Graph, UEdGraphPin* Exec)
     auto* CancelRemoval = StoreLiteral(Graph, Disarm, TEXT("AwaitingRemoval"), TEXT("false"));
     auto* StopChain = StoreLiteral(Graph, CancelRemoval, TEXT("ChainActive"), TEXT("false"));
     auto* CancelScan = StoreLiteral(Graph, StopChain, TEXT("ScanRequested"), TEXT("false"));
-    auto* ResetMode = StoreLiteral(Graph, CancelScan, TEXT("ActivationLatched"), TEXT("false"));
-    RestoreOnEndPlay(Graph, ResetMode);
+    StoreLiteral(Graph, CancelScan, TEXT("ActivationLatched"), TEXT("false"));
     return Then(Branch);
 }

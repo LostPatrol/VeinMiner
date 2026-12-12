@@ -4,7 +4,7 @@
 constexpr TCHAR BreakDistanceSquared[] = TEXT("625.0");
 // Terrain may commit after the native pickaxe operation first enters the array.
 constexpr TCHAR RemovalConfirmationSeconds[] = TEXT("0.6");
-// Skip consumed samples in bounded runs, submitting at most one merged cut per tick.
+// Skip consumed samples in bounded runs, submitting at most one rounded cut per tick.
 constexpr int32 StockScanBudget = 64;
 // Leave room for rendering between terrain commits on the local miner.
 constexpr TCHAR HostCutInterval[] = TEXT("0.05");
@@ -97,7 +97,11 @@ void ConfirmBreak(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UCla
     auto* Start = StoreLiteral(Graph, Break, TEXT("ArmedForBreak"), TEXT("false"));
     Start = StoreLiteral(Graph, Start, TEXT("ChainCursor"), TEXT("0"));
     Start = StoreLiteral(Graph, Start, TEXT("NextCarveAt"), TEXT("0.0"));
-    if (StockOnly) Start = PlanStockCuts(Graph, StoreLiteral(Graph, Start, TEXT("StockCutRound"), TEXT("0")));
+    if (StockOnly)
+    {
+        Start = StoreLiteral(Graph, Start, TEXT("StockCutRound"), TEXT("0"));
+        Start = Store(Graph, Start, TEXT("StockPending"), Read(Graph, TEXT("ScanMatches")));
+    }
     Start = StoreLiteral(Graph, Start, TEXT("ChainActive"), TEXT("true"));
     if (SaveClass) Record(Graph, Start, SaveClass, Append(Graph, nullptr, TEXT("VM_chain_started")));
 }
@@ -156,6 +160,7 @@ void RunChain(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, const TA
     auto* Submit = Then(More);
     UK2Node_MacroInstance* Batch = nullptr;
     UEdGraphPin* Bag = nullptr;
+    UEdGraphPin* Group = nullptr;
     if (StockOnly)
     {
         Bag = Out(Call(Graph, AFSDPlayerState::StaticClass(), TEXT("GetPlayerResourceComponent"), nullptr, MinerState));
@@ -163,22 +168,15 @@ void RunChain(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, const TA
         Batch = ScanLoop(Graph, Submit);
         Pin(Batch, TEXT("LastIndex"))->DefaultValue = FString::FromInt(StockScanBudget - 1);
         // Never start the retry pass inside a first-pass batch.
-        Submit = When(Graph, Pin(Batch, TEXT("LoopBody")), Out(Below));
+        auto* Pass = Node<UK2Node_IfThenElse>(Graph);
+        Pass->AllocateDefaultPins();
+        Wire(When(Graph, Pin(Batch, TEXT("LoopBody")), Out(Below)), Pin(Pass, TEXT("execute")));
+        Wire(FirstStockRound(Graph), Pin(Pass, TEXT("Condition")));
+        Group = FitStockGroup(Graph, Then(Pass));
+        Submit = Pin(Pass, TEXT("else"));
     }
     auto* Entry = VectorArray(Graph, TEXT("Array_Get"), TEXT("ScanMatches"));
-    auto* CutIndex = Cursor;
-    if (StockOnly)
-    {
-        // Keep the ore attached near the original hit while clearing the far end.
-        auto* Last = Out(VectorArray(Graph, TEXT("Array_LastIndex"), TEXT("ScanMatches")));
-        auto* Reverse = Call(Graph, Math::StaticClass(), TEXT("Subtract_IntInt"));
-        Wire(Last, Pin(Reverse, TEXT("A")));
-        Wire(Cursor, Pin(Reverse, TEXT("B")));
-        // Freeze the index before advancing the cursor, including in pure Blueprint expressions.
-        Submit = Store(Graph, Submit, TEXT("StockNeighbor"), Out(Reverse));
-        CutIndex = Read(Graph, TEXT("StockNeighbor"));
-    }
-    Wire(CutIndex, Pin(Entry, TEXT("Index")));
+    Wire(Cursor, Pin(Entry, TEXT("Index")));
     auto* Stored = Store(Graph, Submit, TEXT("ScanCurrent"), Pin(Entry, TEXT("Item")));
     auto* Point = Read(Graph, TEXT("ScanCurrent"));
     auto* Next = Call(Graph, Math::StaticClass(), TEXT("Add_IntInt"));
@@ -189,25 +187,6 @@ void RunChain(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, const TA
     auto* Ore = Read(Graph, TEXT("ScanOre"));
     auto* OreName = TextValue(Graph, Ore, TEXT("GetObjectName"), TEXT("Object"), System::StaticClass());
     auto* NeedsCut = SampleOre(Graph, Terrain, Point, Ore);
-    UEdGraphPin* Span = nullptr;
-    if (StockOnly)
-    {
-        // Replay the exact merged footprint first, then retry only surviving ore at individual points.
-        auto* First = FirstStockRound(Graph);
-        auto* Size = Call(Graph, Math::StaticClass(), TEXT("SelectVector"));
-        Wire(StockSpan(Graph, CutIndex), Pin(Size, TEXT("A")));
-        Wire(First, Pin(Size, TEXT("bPickA")));
-        Span = Out(Size);
-        auto* Min = Call(Graph, Math::StaticClass(), TEXT("GetMinElement"));
-        Wire(Span, Pin(Min, TEXT("A")));
-        auto* Unmerged = Call(Graph, Math::StaticClass(), TEXT("GreaterEqual_FloatFloat"));
-        Wire(Out(Min), Pin(Unmerged, TEXT("A")));
-        Advance = When(Graph, Advance, Out(Unmerged));
-        auto* CoverFootprint = Call(Graph, Math::StaticClass(), TEXT("BooleanOR"));
-        Wire(First, Pin(CoverFootprint, TEXT("A")));
-        Wire(NeedsCut, Pin(CoverFootprint, TEXT("B")));
-        NeedsCut = Out(CoverFootprint);
-    }
     auto* CanDig = When(Graph, Advance, NeedsCut);
     auto* NextCarve = Call(Graph, Math::StaticClass(), TEXT("Add_FloatFloat"));
     Wire(Now, Pin(NextCarve, TEXT("A")));
@@ -216,8 +195,10 @@ void RunChain(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, const TA
     auto* Reserved = Store(Graph, CanDig, TEXT("NextCarveAt"), Out(NextCarve));
     if (StockOnly)
     {
+        // The first pass covers the original footprint. Only retries require a surviving ore sample.
+        Wire(Group, Pin(Reserved->GetOwningNode(), TEXT("execute")));
         auto* Start = BeginStockBatch(Graph, Reserved, Terrain, Masks);
-        auto* Cut = ApplyStockCut(Graph, Start, Terrain, Point, Span, Guest);
+        auto* Cut = ApplyStockCut(Graph, Start, Terrain, Point, Guest);
         Wire(FinishStockBatch(Graph, Cut, Terrain, Bag), Pin(Batch, TEXT("Break")));
     }
     else ApplyMask(Graph, Reserved, Terrain, Point, OreName, Masks);

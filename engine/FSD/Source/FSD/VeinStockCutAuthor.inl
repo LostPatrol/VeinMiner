@@ -1,28 +1,33 @@
-// Build the stock terrain writer for mixed-install lobbies.
+// Fit one rounded stock collider at a time to the connected, pre-hit ore samples.
 
-// Use an existing stock cube so every client can deserialize the collider operation.
-constexpr TCHAR StockCubePath[] = TEXT("/Game/Art/Carvers/SM_Carver_Cube_01.SM_Carver_Cube_01");
-// The stock cube's pivot is at its base, 50 cm below its local bounds center.
-constexpr TCHAR StockCubePivotOffset[] = TEXT("0,0,-50");
-// Cover the fringe of each 24 cm sample and keep the retry smaller than a normal swing.
-constexpr const TCHAR* StockCutScale = TEXT("0.48");
-constexpr const TCHAR* StockRetryScale = TEXT("0.54");
-// Cover the outer cells around the guest snapshot, including edges whose centers have already gone.
-constexpr const TCHAR* GuestCutScale = TEXT("0.64");
-constexpr const TCHAR* GuestRetryScale = TEXT("0.72");
+// This centered DRG mesh has a 50 cm radius and usable geometry in Shipping.
+constexpr TCHAR StockSpherePath[] = TEXT("/Game/Art/BasicArtAssets/Primitives/SM_Prim_GeoSphere_03segments.SM_Prim_GeoSphere_03segments");
+// Gather neighbors near the outermost point, then fit a smaller group around their center.
+constexpr TCHAR StockNeighborhood[] = TEXT("100.0");
+// Three 24 cm lattice steps. Clamp the center shift to keep the seed in every group.
+constexpr TCHAR StockGroupRadius[] = TEXT("72.0");
+// Cover the lattice fringe and the small inset of the sphere's triangular faces.
+constexpr TCHAR StockMargin[] = TEXT("24.0");
+// Leave a little more room for replicated aim and for retries over remaining samples.
+constexpr TCHAR GuestMargin[] = TEXT("29.0");
+// Convert the fitted world radius to a uniform mesh scale.
+constexpr TCHAR StockRadiusToScale[] = TEXT("0.02");
 
-// Track merged spans and the retry pass independently of the input logic.
+// Leave ScanMatches intact for the final removal check.
 void StockCutMembers(UBlueprint* BP)
 {
     FEdGraphPinType Round;
     Round.PinCategory = K2::PC_Int;
-    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("StockNeighbor"), Round));
-    FEdGraphPinType Spans;
-    Spans.PinCategory = K2::PC_Struct;
-    Spans.PinSubCategoryObject = TBaseStructure<FVector>::Get();
-    Spans.ContainerType = EPinContainerType::Array;
-    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("StockSpans"), Spans));
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("StockCutRound"), Round));
+    FEdGraphPinType Radius;
+    Radius.PinCategory = K2::PC_Float;
+    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("StockRadius"), Radius));
+    FEdGraphPinType Points;
+    Points.PinCategory = K2::PC_Struct;
+    Points.PinSubCategoryObject = TBaseStructure<FVector>::Get();
+    Points.ContainerType = EPinContainerType::Array;
+    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("StockPending"), Points));
+    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("StockGroup"), Points));
 }
 
 // Detect the first pass so overlapping cuts still cover the pre-break vein footprint.
@@ -33,84 +38,73 @@ UEdGraphPin* FirstStockRound(UEdGraph* Graph)
     return Out(Match);
 }
 
-// Span is the distance between extreme sample centers. Negative spans mark consumed boxes.
-UEdGraphPin* StockSpan(UEdGraph* Graph, UEdGraphPin* Index)
+// Split points by their distance to a fixed center, in centimeters.
+UK2Node_IfThenElse* InsideStockRadius(UEdGraph* Graph, UK2Node_MacroInstance* Loop, UEdGraphPin* Center,
+    const TCHAR* Radius, UEdGraphPin*& Distance)
 {
-    auto* Item = VectorArray(Graph, TEXT("Array_Get"), TEXT("StockSpans"));
-    Wire(Index, Pin(Item, TEXT("Index")));
-    return Pin(Item, TEXT("Item"));
+    auto* Gap = Call(Graph, Math::StaticClass(), TEXT("Vector_Distance"));
+    Wire(Center, Pin(Gap, TEXT("V1")));
+    Wire(Pin(Loop, TEXT("Array Element")), Pin(Gap, TEXT("V2")));
+    Distance = Out(Gap);
+    auto* Close = Call(Graph, Math::StaticClass(), TEXT("LessEqual_FloatFloat"));
+    Wire(Distance, Pin(Close, TEXT("A")));
+    Pin(Close, TEXT("B"))->DefaultValue = Radius;
+    auto* Branch = Node<UK2Node_IfThenElse>(Graph);
+    Branch->AllocateDefaultPins();
+    Wire(Pin(Loop, TEXT("LoopBody")), Pin(Branch, TEXT("execute")));
+    Wire(Out(Close), Pin(Branch, TEXT("Condition")));
+    return Branch;
 }
 
-// Mask off the axis along which the neighboring box is being joined.
-UEdGraphPin* StockComponents(UEdGraph* Graph, UEdGraphPin* Value, const TCHAR* Mask)
+// Work from the far end inward. Fit only the next cut so bends do not create rows of tiny boxes.
+UEdGraphPin* FitStockGroup(UEdGraph* Graph, UEdGraphPin* Exec)
 {
-    auto* Product = Call(Graph, Math::StaticClass(), TEXT("Multiply_VectorVector"));
-    Wire(Value, Pin(Product, TEXT("A")));
-    Pin(Product, TEXT("B"))->DefaultValue = Mask;
-    return Out(Product);
-}
+    auto* Pending = Read(Graph, TEXT("StockPending"));
+    auto* Last = VectorArray(Graph, TEXT("Array_Get"), TEXT("StockPending"));
+    Wire(Out(VectorArray(Graph, TEXT("Array_LastIndex"), TEXT("StockPending"))), Pin(Last, TEXT("Index")));
+    auto* Seed = Pin(Last, TEXT("Item"));
+    auto* Clear = VectorArray(Graph, TEXT("Array_Clear"), TEXT("StockGroup"), Exec);
+    auto* Gather = ForEachMapping(Graph, Then(Clear), Pending);
+    UEdGraphPin* Distance = nullptr;
+    auto* Near = InsideStockRadius(Graph, Gather, Seed, StockNeighborhood, Distance);
+    auto* Collect = VectorArray(Graph, TEXT("Array_Add"), TEXT("StockGroup"), Then(Near));
+    Wire(Pin(Gather, TEXT("Array Element")), Pin(Collect, TEXT("NewItem")));
 
-// Join only face-adjacent boxes with equal cross sections, preserving gaps and bends.
-UEdGraphPin* MergeStockAxis(UEdGraph* Graph, UEdGraphPin* Exec, const TCHAR* Axis, const TCHAR* Across,
-    const TCHAR* Step)
-{
-    auto* Rows = ForEachMapping(Graph, Exec, Read(Graph, TEXT("ScanMatches")));
-    auto* Index = Pin(Rows, TEXT("Array Index"));
-    auto* Span = StockSpan(Graph, Index);
-    auto* Min = Call(Graph, Math::StaticClass(), TEXT("GetMinElement"));
-    Wire(Span, Pin(Min, TEXT("A")));
-    auto* Active = Call(Graph, Math::StaticClass(), TEXT("GreaterEqual_FloatFloat"));
-    Wire(Out(Min), Pin(Active, TEXT("A")));
-    auto* Walk = ScanLoop(Graph, When(Graph, Pin(Rows, TEXT("LoopBody")), Out(Active)));
-    auto* Last = AddPosition(Graph, Pin(Rows, TEXT("Array Element")), StockComponents(Graph, Span, Axis));
-    auto* Neighbor = VectorArray(Graph, TEXT("Array_Find"), TEXT("ScanMatches"));
-    Wire(AddPosition(Graph, Last, nullptr, Step), Pin(Neighbor, TEXT("ItemToFind")));
-    auto* Search = Store(Graph, Pin(Walk, TEXT("LoopBody")), TEXT("StockNeighbor"), Out(Neighbor));
-    auto* OtherIndex = Read(Graph, TEXT("StockNeighbor"));
-    auto* Exists = Call(Graph, Math::StaticClass(), TEXT("GreaterEqual_IntInt"));
-    Wire(OtherIndex, Pin(Exists, TEXT("A")));
-    auto* Found = Node<UK2Node_IfThenElse>(Graph);
-    Found->AllocateDefaultPins();
-    Wire(Search, Pin(Found, TEXT("execute")));
-    Wire(Out(Exists), Pin(Found, TEXT("Condition")));
-    Wire(Pin(Found, TEXT("else")), Pin(Walk, TEXT("Break")));
+    auto* Average = Call(Graph, Math::StaticClass(), TEXT("GetVectorArrayAverage"));
+    Wire(Read(Graph, TEXT("StockGroup")), Pin(Average, TEXT("Vectors")));
+    auto* Shift = Call(Graph, Math::StaticClass(), TEXT("Subtract_VectorVector"));
+    Wire(Out(Average), Pin(Shift, TEXT("A")));
+    Wire(Seed, Pin(Shift, TEXT("B")));
+    auto* Clamp = Call(Graph, Math::StaticClass(), TEXT("Vector_ClampSizeMax"));
+    Wire(Out(Shift), Pin(Clamp, TEXT("A")));
+    // A small inset keeps the seed inside even at large world coordinates.
+    Pin(Clamp, TEXT("Max"))->DefaultValue = TEXT("71.0");
+    auto* Center = Store(Graph, Pin(Gather, TEXT("Completed")), TEXT("ScanCurrent"), AddPosition(Graph, Seed, Out(Clamp)));
 
-    auto* Other = StockSpan(Graph, OtherIndex);
-    auto* Same = Call(Graph, Math::StaticClass(), TEXT("EqualEqual_VectorVector"));
-    Wire(StockComponents(Graph, Span, Across), Pin(Same, TEXT("A")));
-    Wire(StockComponents(Graph, Other, Across), Pin(Same, TEXT("B")));
-    auto* Match = Node<UK2Node_IfThenElse>(Graph);
-    Match->AllocateDefaultPins();
-    Wire(Then(Found), Pin(Match, TEXT("execute")));
-    Wire(Out(Same), Pin(Match, TEXT("Condition")));
-    Wire(Pin(Match, TEXT("else")), Pin(Walk, TEXT("Break")));
-    auto* Grow = VectorArray(Graph, TEXT("Array_Set"), TEXT("StockSpans"), Then(Match));
-    Wire(Index, Pin(Grow, TEXT("Index")));
-    auto* Combined = AddPosition(Graph, Span, StockComponents(Graph, Other, Axis));
-    Wire(AddPosition(Graph, Combined, nullptr, Step), Pin(Grow, TEXT("Item")));
-    auto* Used = VectorArray(Graph, TEXT("Array_Set"), TEXT("StockSpans"), Then(Grow));
-    Wire(OtherIndex, Pin(Used, TEXT("Index")));
-    Pin(Used, TEXT("Item"))->DefaultValue = TEXT("-1,-1,-1");
-    return Pin(Rows, TEXT("Completed"));
-}
-
-// Compact only after an actual break. Aiming at a new surface never pays this cost.
-UEdGraphPin* PlanStockCuts(UEdGraph* Graph, UEdGraphPin* Exec)
-{
-    auto* Clear = VectorArray(Graph, TEXT("Array_Clear"), TEXT("StockSpans"), Exec);
-    auto* Size = VectorArray(Graph, TEXT("Array_Resize"), TEXT("StockSpans"), Then(Clear));
-    Wire(Out(VectorArray(Graph, TEXT("Array_Length"), TEXT("ScanMatches"))), Pin(Size, TEXT("Size")));
-    auto* X = MergeStockAxis(Graph, Then(Size), TEXT("1,0,0"), TEXT("0,1,1"), StockNeighborOffsets[0]);
-    auto* Y = MergeStockAxis(Graph, X, TEXT("0,1,0"), TEXT("1,0,1"), StockNeighborOffsets[2]);
-    return MergeStockAxis(Graph, Y, TEXT("0,0,1"), TEXT("1,1,0"), StockNeighborOffsets[4]);
+    // Reuse the temporary array for uncovered points and shrink the cut around narrow tips.
+    auto* Reset = StoreLiteral(Graph, Center, TEXT("StockRadius"), TEXT("0.0"));
+    auto* Empty = VectorArray(Graph, TEXT("Array_Clear"), TEXT("StockGroup"), Reset);
+    auto* Fit = ForEachMapping(Graph, Then(Empty), Pending);
+    auto* Inside = InsideStockRadius(Graph, Fit, Read(Graph, TEXT("ScanCurrent")), StockGroupRadius, Distance);
+    auto* Farthest = Call(Graph, Math::StaticClass(), TEXT("FMax"));
+    Wire(Distance, Pin(Farthest, TEXT("A")));
+    Wire(Read(Graph, TEXT("StockRadius")), Pin(Farthest, TEXT("B")));
+    Store(Graph, Then(Inside), TEXT("StockRadius"), Out(Farthest));
+    auto* Keep = VectorArray(Graph, TEXT("Array_Add"), TEXT("StockGroup"), Pin(Inside, TEXT("else")));
+    Wire(Pin(Fit, TEXT("Array Element")), Pin(Keep, TEXT("NewItem")));
+    auto* Replace = Store(Graph, Pin(Fit, TEXT("Completed")), TEXT("StockPending"), Read(Graph, TEXT("StockGroup")));
+    auto* Count = Call(Graph, Math::StaticClass(), TEXT("Subtract_IntInt"));
+    Wire(Out(VectorArray(Graph, TEXT("Array_Length"), TEXT("ScanMatches"))), Pin(Count, TEXT("A")));
+    Wire(Out(VectorArray(Graph, TEXT("Array_Length"), TEXT("StockPending"))), Pin(Count, TEXT("B")));
+    return Store(Graph, Replace, TEXT("ChainCursor"), Out(Count));
 }
 
 // Use a stock mesh reference so vanilla clients replay the same cut.
 UEdGraphPin* ApplyStockCut(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UEdGraphPin* Point,
-    UEdGraphPin* Span, bool Guest)
+    bool Guest)
 {
     auto* Path = Call(Graph, System::StaticClass(), TEXT("MakeSoftObjectPath"));
-    Pin(Path, TEXT("PathString"))->DefaultValue = StockCubePath;
+    Pin(Path, TEXT("PathString"))->DefaultValue = StockSpherePath;
     auto* Reference = Call(Graph, System::StaticClass(), TEXT("Conv_SoftObjPathToSoftObjRef"));
     Wire(Out(Path), Pin(Reference, TEXT("SoftObjectPath")));
     auto* Load = Call(Graph, System::StaticClass(), TEXT("LoadAsset_Blocking"), Exec);
@@ -120,22 +114,17 @@ UEdGraphPin* ApplyStockCut(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terr
     Mesh->SetPurity(true);
     Mesh->AllocateDefaultPins();
     Wire(Out(Load), Mesh->GetCastSourcePin());
-    auto* Width = Call(Graph, Math::StaticClass(), TEXT("SelectFloat"));
-    Pin(Width, TEXT("A"))->DefaultValue = Guest ? GuestCutScale : StockCutScale;
-    Pin(Width, TEXT("B"))->DefaultValue = Guest ? GuestRetryScale : StockRetryScale;
-    Wire(FirstStockRound(Graph), Pin(Width, TEXT("bPickA")));
+    auto* Radius = Call(Graph, Math::StaticClass(), TEXT("Add_FloatFloat"));
+    Wire(Read(Graph, TEXT("StockRadius")), Pin(Radius, TEXT("A")));
+    Pin(Radius, TEXT("B"))->DefaultValue = Guest ? GuestMargin : StockMargin;
+    auto* Width = Call(Graph, Math::StaticClass(), TEXT("Multiply_FloatFloat"));
+    Wire(Out(Radius), Pin(Width, TEXT("A")));
+    Pin(Width, TEXT("B"))->DefaultValue = StockRadiusToScale;
     auto* Scale = Call(Graph, Math::StaticClass(), TEXT("MakeVector"));
     for (const auto* Axis : {TEXT("X"), TEXT("Y"), TEXT("Z")}) Wire(Out(Width), Pin(Scale, Axis));
-    auto* BaseOffset = Call(Graph, Math::StaticClass(), TEXT("Multiply_VectorFloat"));
-    Pin(BaseOffset, TEXT("A"))->DefaultValue = StockCubePivotOffset;
-    Wire(Out(Width), Pin(BaseOffset, TEXT("B")));
     auto* Transform = Call(Graph, Math::StaticClass(), TEXT("MakeTransform"));
-    // The stock mesh pivot is centered on its bottom face, so only X and Y shift.
-    auto* Base = AddPosition(Graph, Point, Out(BaseOffset));
-    Wire(AddPosition(Graph, Base, StockComponents(Graph, Span, TEXT("0.5,0.5,0"))), Pin(Transform, TEXT("Location")));
-    // The native mesh has a 100 cm side at unit scale.
-    auto* Extra = StockComponents(Graph, Span, TEXT("0.01,0.01,0.01"));
-    Wire(AddPosition(Graph, Out(Scale), Extra), Pin(Transform, TEXT("Scale")));
+    Wire(Point, Pin(Transform, TEXT("Location")));
+    Wire(Out(Scale), Pin(Transform, TEXT("Scale")));
     auto* Carve = Call(Graph, ADeepCSGWorld::StaticClass(), TEXT("CarveWithMeshUsingTransform"),
         When(Graph, Then(Load), Valid(Graph, Mesh->GetCastResultPin())), Terrain);
     Wire(Mesh->GetCastResultPin(), Pin(Carve, TEXT("StaticMesh")));
@@ -156,6 +145,8 @@ UEdGraphPin* AdvanceStockRound(UEdGraph* Graph, UEdGraphPin* Exec)
     Wire(Exec, Pin(Finish, TEXT("execute")));
     Wire(FirstStockRound(Graph), Pin(Finish, TEXT("Condition")));
     auto* Restart = StoreLiteral(Graph, Then(Finish), TEXT("StockCutRound"), TEXT("1"));
-    StoreLiteral(Graph, Restart, TEXT("ChainCursor"), TEXT("0"));
+    auto* Rewind = StoreLiteral(Graph, Restart, TEXT("ChainCursor"), TEXT("0"));
+    // A retry covers just the remaining sample and its immediate fringe.
+    StoreLiteral(Graph, Rewind, TEXT("StockRadius"), TEXT("8.0"));
     return StoreLiteral(Graph, Pin(Finish, TEXT("else")), TEXT("ChainActive"), TEXT("false"));
 }

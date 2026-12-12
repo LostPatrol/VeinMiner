@@ -147,7 +147,7 @@ void BuildVeinSettingsForm(UWidgetBlueprint* BP)
     auto* State = VeinLabel(Tree, TEXT("ToggleState"), TEXT("Off"), 14);
     State->SetJustification(ETextJustify::Center);
     Toggle->AddChild(State);
-    auto* Hint = VeinLabel(Tree, TEXT("ToggleHint"), TEXT("Hold the key when off. Tap to toggle when on."), 12);
+    auto* Hint = VeinLabel(Tree, TEXT("ToggleHint"), TEXT("Hold or toggle, then use your pickaxe key."), 12);
     AddSettingsRow(Tree, Form, TEXT("ToggleLabel"), TEXT("Toggle mode"), Toggle, Hint);
 
     AddSettingsHeading(Tree, Form, TEXT("HostHeading"), TEXT("HOST SETTINGS"));
@@ -248,8 +248,8 @@ void RefreshVeinPage(UEdGraph* Graph, UEdGraphPin* Exec, UClass* CaveClass, UCla
     Exec = SetVeinLabel(Graph, Then(Prompt), TEXT("ControlsHeading"), TEXT("CONTROLS"), TEXT("个人操作"));
     Exec = SetVeinLabel(Graph, Exec, TEXT("KeyLabel"), TEXT("Activation key"), TEXT("激活键"));
     Exec = SetVeinLabel(Graph, Exec, TEXT("ToggleLabel"), TEXT("Toggle mode"), TEXT("切换模式"));
-    Exec = SetVeinLabel(Graph, Exec, TEXT("ToggleHint"), TEXT("Hold the key when off. Tap to toggle when on."),
-        TEXT("关闭时按住生效，开启后按一下切换。"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("ToggleHint"), TEXT("Hold or toggle, then use your pickaxe key."),
+        TEXT("按住或轻按切换后，用原挖矿键采矿。"));
     Exec = SetVeinLabel(Graph, Exec, TEXT("HostHeading"), TEXT("HOST SETTINGS"), TEXT("房主设置"));
     Exec = SetVeinLabel(Graph, Exec, TEXT("CapLabel"), TEXT("Max chain cells"), TEXT("单次连锁上限"));
     Exec = SetVeinLabel(Graph, Exec, TEXT("CapHint"), TEXT("1–1024 sample points per chain for all players."),
@@ -273,19 +273,19 @@ void RefreshVeinPage(UEdGraph* Graph, UEdGraphPin* Exec, UClass* CaveClass, UCla
         Pin(Defaults, SettingsFields[1]), Pin(Defaults, SettingsFields[2]));
 }
 
-// Check a digital input key and keep the mining button available.
+// Check a digital input key and keep the fire button available.
 UEdGraphPin* IsVeinActivationKey(UEdGraph* Graph, UEdGraphPin* Key)
 {
     auto* IsValid = Call(Graph, UKismetInputLibrary::StaticClass(), TEXT("Key_IsValid"));
     Wire(Key, Pin(IsValid, TEXT("Key")));
     auto* IsAnalog = Call(Graph, UKismetInputLibrary::StaticClass(), TEXT("Key_IsAnalog"));
     Wire(Key, Pin(IsAnalog, TEXT("Key")));
-    auto* IsMining = Call(Graph, UKismetInputLibrary::StaticClass(), TEXT("EqualEqual_KeyKey"));
-    Wire(Key, Pin(IsMining, TEXT("A")));
-    Pin(IsMining, TEXT("B"))->DefaultValue = TEXT("LeftMouseButton");
+    auto* IsFire = Call(Graph, UKismetInputLibrary::StaticClass(), TEXT("EqualEqual_KeyKey"));
+    Wire(Key, Pin(IsFire, TEXT("A")));
+    Pin(IsFire, TEXT("B"))->DefaultValue = TEXT("LeftMouseButton");
     auto* Blocked = Call(Graph, Math::StaticClass(), TEXT("BooleanOR"));
     Wire(Out(IsAnalog), Pin(Blocked, TEXT("A")));
-    Wire(Out(IsMining), Pin(Blocked, TEXT("B")));
+    Wire(Out(IsFire), Pin(Blocked, TEXT("B")));
     auto* Allowed = Call(Graph, Math::StaticClass(), TEXT("Not_PreBool"));
     Wire(Out(Blocked), Pin(Allowed, TEXT("A")));
     auto* Both = Call(Graph, Math::StaticClass(), TEXT("BooleanAND"));
