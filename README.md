@@ -27,7 +27,7 @@ With [Mod Hub](https://mod.io/g/drg/m/mod-hub) installed, press **H** in the Spa
 
 - **Activation key** defaults to the grave/tilde key. Click the binding and press the key you want.
 - **Toggle mode** is off by default. Turn it on to switch modes with a tap. A **VEIN MINER** label below the crosshair shows when left-click is mapped to mining. Tap the key again and release the mouse button to restore firing.
-- **Max chain cells (host)** defaults to 640 and accepts 1–1024 terrain sample points per chain. The host's limit applies to all chains in the lobby.
+- **Max chain cells** under **Host settings** defaults to 640 and accepts 1–1024 terrain sample points per chain. The host's limit applies to all chains in the lobby.
 
 Select **Apply** to save your preferences on this machine. Changes also apply in the current mission. Each player with the Pak can choose their own key and activation mode. Mod Hub is optional for gameplay.
 

@@ -47,6 +47,8 @@
 #include "Blueprint/WidgetBlueprintGeneratedClass.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Blueprint/WidgetTree.h"
+#include "Brushes/SlateColorBrush.h"
+#include "Brushes/SlateNoResource.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
 #include "Components/CanvasPanel.h"
@@ -303,8 +305,8 @@ UEdGraphPin* SampleInterior(UEdGraph* Graph, UEdGraphPin* Label, UEdGraphPin* Te
 }
 
 #include "VeinTopologyAuthor.inl"
-#include "VeinStockCutAuthor.inl"
 UK2Node_MacroInstance* ForEachMapping(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Array);
+#include "VeinStockCutAuthor.inl"
 struct FVeinMask;
 UEdGraphPin* IsSupportedOre(UEdGraph* Graph, UEdGraphPin* Ore, const TArray<FVeinMask>& Masks);
 #include "VeinGuestCutAuthor.inl"
@@ -528,7 +530,14 @@ UClass* GenerateGuestSeat(const TArray<FVeinMask>& Ores)
     auto* Update = Node<UK2Node_ExecutionSequence>(Graph);
     Update->AllocateDefaultPins();
     for (int32 Index = 0; Index < 3; ++Index) Update->AddInputPin();
-    Wire(When(Graph, When(Graph, Ready, Valid(Graph, Owner)), Valid(Graph, Digger)), Pin(Update, TEXT("execute")));
+    // If the guest leaves during a chain, release the overflow that was already mined.
+    auto* Connected = Node<UK2Node_IfThenElse>(Graph);
+    Connected->AllocateDefaultPins();
+    Wire(Ready, Pin(Connected, TEXT("execute")));
+    Wire(Valid(Graph, Owner), Pin(Connected, TEXT("Condition")));
+    auto* Interrupted = When(Graph, Pin(Connected, TEXT("else")), Read(Graph, TEXT("ChainActive")));
+    FlushStockDrops(Graph, StoreLiteral(Graph, Interrupted, TEXT("ChainActive"), TEXT("false")));
+    Wire(When(Graph, Then(Connected), Valid(Graph, Digger)), Pin(Update, TEXT("execute")));
     auto* Watch = When(Graph, Update->GetThenPinGivenIndex(0), Read(Graph, TEXT("ArmedForBreak")));
     RecordCarve(Graph, Watch, Terrain, nullptr, Digger);
     ConfirmBreak(Graph, Update->GetThenPinGivenIndex(1), Terrain, nullptr, true, true);
