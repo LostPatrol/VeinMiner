@@ -4,6 +4,7 @@
 param(
     [string]$EngineRoot = (Join-Path $env:ProgramFiles 'Epic Games/UE_4.27'),
     [string]$BuildRoot = 'D:/DRGModBuild/VeinMiner',
+    [string]$ModHubInterfaces,
     [switch]$Gameplay,
     [switch]$HostOnly,
     [switch]$Coop
@@ -24,6 +25,33 @@ Get-CimInstance Win32_Process | Where-Object Name -Match '^(FSD|Unreal|UE4|Crash
 Copy-Item -LiteralPath (Join-Path $source 'FSD.uproject'),(Join-Path $source 'Source') -Destination $BuildRoot -Recurse -Force
 Write-Host "Probe build evidence $evidence"
 
+# Stage only the pinned editor interfaces; the installed Mod Hub supplies its runtime assets.
+function Import-HubInterfaces {
+    $revision = 'd6ff9fac56abf15937a01824332aa970232768f6'
+    $hashes = @{
+        IHub = 'C1AB428E26A86336B62D6CAB88DF85BA361863BE688D1E41FB3D8169FF75E069'
+        IHubMod = 'F5BDEEB6A9D90D06BCE78CAED4E6F156101D22191C885B5D2965980CD776E7ED'
+        IHubPageWidget = '77409B31C25966FEC0CC0E4A334AFC4EB172BB40542BAC3D7436ADA133911A41'
+    }
+    $staging = Join-Path $BuildRoot 'Content/_ModHub'
+    $null = New-Item -ItemType Directory -Path $staging -Force
+    foreach ($name in $hashes.Keys) {
+        $asset = Join-Path $staging "$name.uasset"
+        if ((Test-Path -LiteralPath $asset) -and (Get-FileHash -LiteralPath $asset).Hash -eq $hashes[$name]) {
+            continue
+        }
+        if ($ModHubInterfaces) {
+            Copy-Item -LiteralPath (Join-Path $ModHubInterfaces "$name.uasset") -Destination $asset -Force
+        } else {
+            $url = "https://raw.githubusercontent.com/trumank/drg-mods/$revision/Content/_ModHub/$name.uasset"
+            Invoke-WebRequest -Uri $url -OutFile $asset
+        }
+        if ((Get-FileHash -LiteralPath $asset).Hash -ne $hashes[$name]) {
+            throw "Unexpected Mod Hub editor interface hash for $asset"
+        }
+    }
+}
+
 # Run one Unreal tool and keep its console log even if the command fails.
 function Invoke-Stage([string]$Tool, [string]$Stage, [string[]]$Arguments) {
     $log = Join-Path $evidence "$Stage.log"
@@ -37,6 +65,7 @@ function Invoke-Stage([string]$Tool, [string]$Stage, [string[]]$Arguments) {
 $common = @($project,'-unattended','-nullrhi','-nosplash','-nosound','-nocrashreports','-culture=en')
 $variant = if ($Coop) { @('-Coop') } elseif ($HostOnly) { @('-HostOnly') } elseif ($Gameplay) { @('-Gameplay') } else { @() }
 $modName = if ($Gameplay -or $HostOnly -or $Coop) { 'VeinMiner' } else { 'VeinMinerProbe' }
+if ($Coop) { Import-HubInterfaces }
 Invoke-Stage (Join-Path $engine 'Build/BatchFiles/Build.bat') 'compile' @(
     'FSDEditor','Win64','Development',"-Project=$project",'-WaitMutex','-NoHotReloadFromIDE')
 Invoke-Stage $editor 'author' ($common + $variant + @('-run=VeinProbeAuthor',"-abslog=$evidence/author-editor.log"))
@@ -53,7 +82,9 @@ Invoke-Stage $editor 'registry' ($common + $variant + @('-run=VeinProbeAuthor',"
 
 # Only these probe assets and the filtered registry may enter the Pak.
 $files = [ordered]@{ 'AssetRegistry.bin' = $registry }
-$packages = if ($Coop) { @('InitCave','BP_VeinGuestSeat') } elseif ($HostOnly) { @('InitCave') } elseif ($Gameplay) {
+$packages = if ($Coop) {
+    @('InitCave','BP_VeinGuestSeat','SG_VeinMinerSettings','WBP_VeinMinerSettings','BP_VeinMinerHub','InitSpacerig','WBP_VeinMode')
+} elseif ($HostOnly) { @('InitCave') } elseif ($Gameplay) {
     @('InitCave','BP_Mask_Gold','BP_Mask_Nitra','BP_Mask_Generic_Morkite','BP_Mask_Hollomite',
         'BP_Mask_Bismor','BP_Mask_Croppa','BP_Mask_Magnite','BP_Mask_Dystrum')
 } else { @('InitCave','SG_VeinProbe','BP_GoldMask') }

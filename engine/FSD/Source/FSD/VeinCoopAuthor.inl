@@ -98,6 +98,18 @@ UEdGraphPin* HasCoopIntent(UEdGraph* Graph, UEdGraphPin* Label)
     return Out(Prefix);
 }
 
+// Apply the current host cap to a newly spawned or existing guest worker.
+UEdGraphPin* SetGuestChainLimit(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Worker, UClass* SeatClass)
+{
+    auto* Configure = Node<UK2Node_VariableSet>(Graph);
+    Configure->VariableReference.SetExternalMember(TEXT("MaxChainCells"), SeatClass);
+    Configure->AllocateDefaultPins();
+    Wire(Exec, Pin(Configure, TEXT("execute")));
+    Wire(CoopCast(Graph, Worker, SeatClass), Pin(Configure, TEXT("self")));
+    Wire(Read(Graph, TEXT("MaxChainCells")), Pin(Configure, TEXT("MaxChainCells")));
+    return Then(Configure);
+}
+
 // Advertise support and create local workers only for seats that actually request mining.
 void UpdateCoopHost(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UClass* SeatClass)
 {
@@ -131,13 +143,8 @@ void UpdateCoopHost(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UC
     auto* Finish = Call(Graph, Game::StaticClass(), TEXT("FinishSpawningActor"), When(Graph, Then(Spawn), Valid(Graph, Out(Spawn))));
     Wire(Out(Spawn), Pin(Finish, TEXT("Actor")));
     Wire(Transform, Pin(Finish, TEXT("SpawnTransform")));
-    auto* Configure = Node<UK2Node_VariableSet>(Graph);
-    Configure->VariableReference.SetExternalMember(TEXT("MaxChainCells"), SeatClass);
-    Configure->AllocateDefaultPins();
-    Wire(Then(Finish), Pin(Configure, TEXT("execute")));
-    Wire(CoopCast(Graph, Out(Finish), SeatClass), Pin(Configure, TEXT("self")));
-    Wire(Read(Graph, TEXT("MaxChainCells")), Pin(Configure, TEXT("MaxChainCells")));
-    auto* Remember = VectorArray(Graph, TEXT("Array_AddUnique"), TEXT("CoopRegistered"), Then(Configure));
+    auto* Configured = SetGuestChainLimit(Graph, Then(Finish), Out(Finish), SeatClass);
+    auto* Remember = VectorArray(Graph, TEXT("Array_AddUnique"), TEXT("CoopRegistered"), Configured);
     Wire(Seat, Pin(Remember, TEXT("NewItem")));
 }
 

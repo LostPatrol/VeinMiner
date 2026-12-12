@@ -1,27 +1,24 @@
-// Confirm guest breaks and settle stock terrain cuts into the initiating player's bag.
+// Confirm guest breaks and settle both local and remote stock cuts into the miner's bag.
 
-// Pace guest terrain edits even when their ore measurement completes immediately.
-constexpr TCHAR GuestCutInterval[] = TEXT("0.18");
-// Ignore residual noise when a floating-point amount has been paid.
-constexpr TCHAR GuestCreditEpsilon[] = TEXT("0.001");
+// Stay below the worker's 80 ms tick to avoid skipping every other tick due to jitter.
+constexpr TCHAR GuestCutInterval[] = TEXT("0.06");
 // A stock swing can reach several cells around the last replicated aim.
 constexpr TCHAR GuestBreakDistanceSquared[] = TEXT("5625.0");
 // Check attached samples in the neighborhood of the original stock swing.
 constexpr TCHAR GuestRemovalDistanceSquared[] = TEXT("5625.0");
 
-// Track the guest's original stock hit and credit awaiting backpack space.
-void GuestCutMembers(UBlueprint* BP)
+// Keep the batch's opening volumes in the same order as the cached material list.
+void StockPayoutMembers(UBlueprint* BP)
 {
     FEdGraphPinType Number;
     Number.PinCategory = K2::PC_Float;
-    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("GuestCredit"), Number));
-    FEdGraphPinType Vector;
-    Vector.PinCategory = K2::PC_Struct;
-    Vector.PinSubCategoryObject = TBaseStructure<FVector>::Get();
-    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("GuestHitPos"), Vector));
-    FEdGraphPinType Flag;
-    Flag.PinCategory = K2::PC_Boolean;
-    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("GuestRemovalSeen"), Flag));
+    Number.ContainerType = EPinContainerType::Array;
+    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("OpeningVolumes"), Number));
+    FEdGraphPinType Materials;
+    Materials.PinCategory = K2::PC_Object;
+    Materials.PinSubCategoryObject = UTerrainMaterial::StaticClass();
+    Materials.ContainerType = EPinContainerType::Array;
+    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("PayoutMaterials"), Materials));
 }
 
 // A stock swing can remove part of the ore around the aim while leaving its seed intact.
@@ -32,7 +29,7 @@ UEdGraphPin* CheckGuestRemoval(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* 
     auto* Point = Pin(Loop, TEXT("Array Element"));
     auto* Distance = Call(Graph, Math::StaticClass(), TEXT("Vector_DistanceSquared"));
     Wire(Point, Pin(Distance, TEXT("V1")));
-    Wire(Read(Graph, TEXT("GuestHitPos")), Pin(Distance, TEXT("V2")));
+    Wire(Read(Graph, TEXT("ChainHitPos")), Pin(Distance, TEXT("V2")));
     auto* Near = Call(Graph, Math::StaticClass(), TEXT("LessEqual_FloatFloat"));
     Wire(Out(Distance), Pin(Near, TEXT("A")));
     Pin(Near, TEXT("B"))->DefaultValue = GuestRemovalDistanceSquared;
@@ -44,66 +41,94 @@ UEdGraphPin* CheckGuestRemoval(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* 
 }
 
 // Flush pending edits without requesting an extra tessellation pass.
-UEdGraphPin* CommitGuestTerrain(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain)
+UEdGraphPin* CommitStockTerrain(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain)
 {
     auto* Commit = Call(Graph, ADeepCSGWorld::StaticClass(), TEXT("BaseLayerCommit"), Exec, Terrain);
     Pin(Commit, TEXT("blocking"))->DefaultValue = TEXT("true");
     return Then(Commit);
 }
 
-// Read the ore quantity through the stock CSG world on the authority.
-UK2Node_CallFunction* GuestVolume(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain)
+// Find the eight supported resource materials once on the worker's first batch.
+UEdGraphPin* CachePayoutMaterials(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain,
+    const TArray<FVeinMask>& Ores)
 {
-    auto* Volume = Call(Graph, ADeepCSGWorld::StaticClass(), TEXT("FindTotalVolumeOfMaterialInWorld"), Exec, Terrain);
-    Wire(Read(Graph, TEXT("ScanOre")), Pin(Volume, TEXT("Material")));
-    return Volume;
+    auto* Steps = Node<UK2Node_ExecutionSequence>(Graph);
+    Steps->AllocateDefaultPins();
+    Wire(Exec, Pin(Steps, TEXT("execute")));
+    auto* Empty = Call(Graph, Math::StaticClass(), TEXT("EqualEqual_IntInt"));
+    Wire(Out(VectorArray(Graph, TEXT("Array_Length"), TEXT("PayoutMaterials"))), Pin(Empty, TEXT("A")));
+    auto* Catalog = Read(Graph, TEXT("TerrainMaterials"), ADeepCSGWorld::StaticClass(), Terrain);
+    auto* First = When(Graph, Steps->GetThenPinGivenIndex(0), Out(Empty));
+    auto* Loop = ForEachMapping(Graph, When(Graph, First, Valid(Graph, Catalog)),
+        Read(Graph, TEXT("Materials"), UTerrainMaterialsCollection::StaticClass(), Catalog));
+    auto* Item = Pin(Loop, TEXT("Array Element"));
+    auto* Check = When(Graph, Pin(Loop, TEXT("LoopBody")), Valid(Graph, Item));
+    auto* Match = When(Graph, Check, IsSupportedOre(Graph, Item, Ores));
+    auto* Add = VectorArray(Graph, TEXT("Array_AddUnique"), TEXT("PayoutMaterials"), Match);
+    Wire(Item, Pin(Add, TEXT("NewItem")));
+    // A custom terrain catalog may omit the active vein. Always settle its actual material.
+    auto* Target = VectorArray(Graph, TEXT("Array_AddUnique"), TEXT("PayoutMaterials"), Steps->GetThenPinGivenIndex(1));
+    Wire(Read(Graph, TEXT("ScanOre")), Pin(Target, TEXT("NewItem")));
+    return Then(Target);
 }
 
-// Measure a single cut within one game-thread execution, with preceding edits already committed.
-void ApplyGuestCut(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UEdGraphPin* Point)
+// Commit earlier digs first. No other player input runs between these two measurements.
+UEdGraphPin* BeginStockBatch(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain,
+    const TArray<FVeinMask>& Ores)
 {
-    auto* Start = GuestVolume(Graph, CommitGuestTerrain(Graph, Exec, Terrain), Terrain);
-    auto* Cut = ApplyStockCut(Graph, Then(Start), Terrain, Point, true);
-    auto* End = GuestVolume(Graph, CommitGuestTerrain(Graph, Cut, Terrain), Terrain);
+    auto* Cached = CachePayoutMaterials(Graph, Exec, Terrain, Ores);
+    auto* Clear = VectorArray(Graph, TEXT("Array_Clear"), TEXT("OpeningVolumes"), Cached);
+    auto* Loop = ForEachMapping(Graph, CommitStockTerrain(Graph, Then(Clear), Terrain), Read(Graph, TEXT("PayoutMaterials")));
+    auto* Volume = Call(Graph, ADeepCSGWorld::StaticClass(), TEXT("FindTotalVolumeOfMaterialInWorld"),
+        Pin(Loop, TEXT("LoopBody")), Terrain);
+    Wire(Pin(Loop, TEXT("Array Element")), Pin(Volume, TEXT("Material")));
+    auto* Save = VectorArray(Graph, TEXT("Array_Add"), TEXT("OpeningVolumes"), Then(Volume));
+    Wire(Out(Volume), Pin(Save, TEXT("NewItem")));
+    return Pin(Loop, TEXT("Completed"));
+}
+
+// Add returns the amount accepted by this bag. Leave excess at the first opening for anyone to collect.
+void DropExcess(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Data, UEdGraphPin* Amount)
+{
+    auto* Positive = Call(Graph, Math::StaticClass(), TEXT("Greater_FloatFloat"));
+    Wire(Amount, Pin(Positive, TEXT("A")));
+    auto* Transform = Call(Graph, Math::StaticClass(), TEXT("MakeTransform"));
+    Wire(Read(Graph, TEXT("ChainHitPos")), Pin(Transform, TEXT("Location")));
+    auto* Spawn = Call(Graph, ACaveWorm::StaticClass(), TEXT("SpawnResource"), When(Graph, Exec, Out(Positive)));
+    Wire(Data, Pin(Spawn, TEXT("Data")));
+    Wire(Amount, Pin(Spawn, TEXT("Size")));
+    Wire(Out(Transform), Pin(Spawn, TEXT("Transform")));
+}
+
+// Settle every ore touched by this batch, including the narrow fringe of neighboring veins.
+void FinishStockBatch(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UEdGraphPin* Bag)
+{
+    auto* Loop = ForEachMapping(Graph, CommitStockTerrain(Graph, Exec, Terrain), Read(Graph, TEXT("PayoutMaterials")));
+    auto* Ore = Pin(Loop, TEXT("Array Element"));
+    auto* End = Call(Graph, ADeepCSGWorld::StaticClass(), TEXT("FindTotalVolumeOfMaterialInWorld"),
+        Pin(Loop, TEXT("LoopBody")), Terrain);
+    Wire(Ore, Pin(End, TEXT("Material")));
+    auto* Start = VectorArray(Graph, TEXT("Array_Get"), TEXT("OpeningVolumes"));
+    Wire(Pin(Loop, TEXT("Array Index")), Pin(Start, TEXT("Index")));
     auto* Delta = Call(Graph, Math::StaticClass(), TEXT("Subtract_FloatFloat"));
-    Wire(Out(Start), Pin(Delta, TEXT("A")));
+    Wire(Pin(Start, TEXT("Item")), Pin(Delta, TEXT("A")));
     Wire(Out(End), Pin(Delta, TEXT("B")));
-    auto* Positive = Call(Graph, Math::StaticClass(), TEXT("FMax"));
-    Wire(Out(Delta), Pin(Positive, TEXT("A")));
-    auto* Total = Call(Graph, Math::StaticClass(), TEXT("Add_FloatFloat"));
-    Wire(Read(Graph, TEXT("GuestCredit")), Pin(Total, TEXT("A")));
-    Wire(Out(Positive), Pin(Total, TEXT("B")));
-    Store(Graph, Then(End), TEXT("GuestCredit"), Out(Total));
-}
-
-// Keep unpaid ore on this worker when its owner has filled the stock backpack.
-UEdGraphPin* HasGuestCredit(UEdGraph* Graph)
-{
-    auto* Credit = Call(Graph, Math::StaticClass(), TEXT("Greater_FloatFloat"));
-    Wire(Read(Graph, TEXT("GuestCredit")), Pin(Credit, TEXT("A")));
-    Pin(Credit, TEXT("B"))->DefaultValue = GuestCreditEpsilon;
-    return Out(Credit);
-}
-
-// Credit the measured ore to the worker owner's original resource row.
-void UpdateGuestReward(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Owner)
-{
-    auto* Data = Read(Graph, TEXT("ResourceData"), UTerrainMaterial::StaticClass(), Read(Graph, TEXT("ScanOre")));
-    auto* Bag = Out(Call(Graph, AFSDPlayerState::StaticClass(), TEXT("GetPlayerResourceComponent"), nullptr, Owner));
-    auto* Owed = When(Graph, Exec, HasGuestCredit(Graph));
-    auto* Ready = When(Graph, When(Graph, When(Graph, Owed, Valid(Graph, Owner)), Valid(Graph, Data)), Valid(Graph, Bag));
-    auto* Entry = Call(Graph, UResourcesComponent::StaticClass(), TEXT("GetResource"), Ready, Bag);
+    auto* Mined = Call(Graph, Math::StaticClass(), TEXT("Greater_FloatFloat"));
+    Wire(Out(Delta), Pin(Mined, TEXT("A")));
+    auto* Data = Read(Graph, TEXT("ResourceData"), UTerrainMaterial::StaticClass(), Ore);
+    auto* Entry = Call(Graph, UResourcesComponent::StaticClass(), TEXT("GetResource"),
+        When(Graph, Then(End), Out(Mined)), Bag);
     Wire(Data, Pin(Entry, TEXT("Data")));
     Pin(Entry, TEXT("createIfAmountIsZero"))->DefaultValue = TEXT("true");
-    auto* Row = Out(Entry);
-    auto* Room = Call(Graph, Math::StaticClass(), TEXT("Less_FloatFloat"));
-    Wire(Read(Graph, TEXT("currentAmount"), UCappedResource::StaticClass(), Row), Pin(Room, TEXT("A")));
-    Wire(Read(Graph, TEXT("MaxAmount"), UCappedResource::StaticClass(), Row), Pin(Room, TEXT("B")));
-    auto* Pay = When(Graph, When(Graph, Then(Entry), Valid(Graph, Row)), Out(Room));
-    auto* Transfer = Call(Graph, UCappedResource::StaticClass(), TEXT("Add"), Pay, Row);
-    Wire(Read(Graph, TEXT("GuestCredit")), Pin(Transfer, TEXT("amount")));
+    auto* ValidRow = Node<UK2Node_IfThenElse>(Graph);
+    ValidRow->AllocateDefaultPins();
+    Wire(Then(Entry), Pin(ValidRow, TEXT("execute")));
+    Wire(Valid(Graph, Out(Entry)), Pin(ValidRow, TEXT("Condition")));
+    DropExcess(Graph, Pin(ValidRow, TEXT("else")), Data, Out(Delta));
+    auto* Transfer = Call(Graph, UCappedResource::StaticClass(), TEXT("Add"), Then(ValidRow), Out(Entry));
+    Wire(Out(Delta), Pin(Transfer, TEXT("amount")));
     auto* Remainder = Call(Graph, Math::StaticClass(), TEXT("Subtract_FloatFloat"));
-    Wire(Read(Graph, TEXT("GuestCredit")), Pin(Remainder, TEXT("A")));
+    Wire(Out(Delta), Pin(Remainder, TEXT("A")));
     Wire(Out(Transfer), Pin(Remainder, TEXT("B")));
-    Store(Graph, Then(Transfer), TEXT("GuestCredit"), Out(Remainder));
+    DropExcess(Graph, Then(Transfer), Data, Out(Remainder));
 }

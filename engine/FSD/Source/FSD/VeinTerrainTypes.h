@@ -77,6 +77,16 @@ public:
     UResourceData* ResourceData = nullptr;
 };
 
+UCLASS(BlueprintType)
+class UTerrainMaterialsCollection : public UDataAsset
+{
+    GENERATED_BODY()
+
+public:
+    UPROPERTY(BlueprintReadOnly)
+    TArray<UTerrainMaterial*> Materials;
+};
+
 UCLASS(Blueprintable)
 class ADeepCSGWorld : public AActor
 {
@@ -86,9 +96,9 @@ public:
     UPROPERTY(BlueprintReadWrite, Transient)
     FTerrainLateJoinData LateJoinData;
 
-    // Resolve the original replacement material on every peer.
+    // Use live material identities instead of hard references to editor placeholders.
     UPROPERTY(BlueprintReadOnly)
-    UTerrainMaterial* EmptyTerrainMaterial = nullptr;
+    UTerrainMaterialsCollection* TerrainMaterials = nullptr;
 
     // Read the first CSG cell matching the requested terrain filter.
     UFUNCTION(BlueprintCallable, BlueprintPure)

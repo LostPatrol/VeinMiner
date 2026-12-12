@@ -13,6 +13,25 @@ class UResourceData : public UPrimaryDataAsset
     GENERATED_BODY()
 };
 
+// Stock pickups already have replicated classes on unmodified clients.
+UCLASS()
+class AResourceChunk : public AActor
+{
+    GENERATED_BODY()
+};
+
+UCLASS()
+class ACaveWorm : public AActor
+{
+    GENERATED_BODY()
+
+public:
+    // Reuse the game's drop factory so fractional overflow remains collectible.
+    UFUNCTION(BlueprintCallable, meta=(WorldContext="WorldContext"))
+    static AResourceChunk* SpawnResource(UObject* WorldContext, UResourceData* Data, float Size,
+        FTransform Transform, FVector Impulse, FVector DropOffset) { return nullptr; }
+};
+
 UCLASS(BlueprintType)
 class UCappedResource : public UObject
 {

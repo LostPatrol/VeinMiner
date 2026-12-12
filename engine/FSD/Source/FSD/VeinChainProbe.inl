@@ -4,6 +4,8 @@
 constexpr TCHAR BreakDistanceSquared[] = TEXT("625.0");
 // Terrain may commit after the native pickaxe operation first enters the array.
 constexpr TCHAR RemovalConfirmationSeconds[] = TEXT("0.6");
+// Six nearby cells share one network update interval and one pair of volume snapshots.
+constexpr int32 StockBatchSize = 6;
 // Scale the 128 cm authoring box to overlap adjacent 28 cm sample cells by four centimeters.
 constexpr TCHAR ChainScale[] = TEXT("0.25,0.25,0.25");
 // Only the mask's stock material may be removed by this diagnostic queue.
@@ -31,9 +33,14 @@ void ChainMembers(UBlueprint* BP)
     Seconds.PinCategory = K2::PC_Float;
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("RemovalDeadline"), Seconds));
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("NextCarveAt"), Seconds));
+    // Use the native impact for overflow even after the player turns away.
+    FEdGraphPinType Vector;
+    Vector.PinCategory = K2::PC_Struct;
+    Vector.PinSubCategoryObject = TBaseStructure<FVector>::Get();
+    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("ChainHitPos"), Vector));
 }
 
-// Keep the snapshot for a nearby pickaxe operation attributed to this host.
+// Keep the snapshot only for a nearby pickaxe operation by this miner.
 void ObserveBreak(UEdGraph* Graph, UEdGraphPin* Exec, UK2Node_BreakStruct* Op, UEdGraphPin* Digger)
 {
     auto* Armed = When(Graph, Exec, Read(Graph, TEXT("ArmedForBreak")));
@@ -50,7 +57,7 @@ void ObserveBreak(UEdGraph* Graph, UEdGraphPin* Exec, UK2Node_BreakStruct* Op, U
     Wire(Out(Dist), Pin(Within, TEXT("A")));
     Pin(Within, TEXT("B"))->DefaultValue = Digger ? GuestBreakDistanceSquared : BreakDistanceSquared;
     auto* Match = When(Graph, Owned, Out(Within));
-    if (Digger) Match = Store(Graph, Match, TEXT("GuestHitPos"), Pin(Op, TEXT("HitPos")));
+    Match = Store(Graph, Match, TEXT("ChainHitPos"), Pin(Op, TEXT("HitPos")));
     auto* Now = Out(Call(Graph, Game::StaticClass(), TEXT("GetTimeSeconds")));
     auto* Deadline = Call(Graph, Math::StaticClass(), TEXT("Add_FloatFloat"));
     Wire(Now, Pin(Deadline, TEXT("A")));
@@ -118,15 +125,11 @@ void ApplyMask(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UEdGrap
 
 // Advance an authorized batch after checking that the target still contains the same ore.
 void RunChain(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, const TArray<FVeinMask>& Masks,
-    UClass* SaveClass, bool StockOnly = false, bool Guest = false)
+    UClass* SaveClass, UEdGraphPin* MinerState = nullptr, bool Guest = false)
 {
+    // Only stock cuts suppress loose drops. Legacy CSG masks keep their native payout.
+    const bool StockOnly = MinerState != nullptr;
     auto* Active = When(Graph, Exec, Read(Graph, TEXT("ChainActive")));
-    if (Guest)
-    {
-        auto* Paid = Call(Graph, Math::StaticClass(), TEXT("Not_PreBool"));
-        Wire(HasGuestCredit(Graph), Pin(Paid, TEXT("A")));
-        Active = When(Graph, Active, Out(Paid));
-    }
     auto* Now = Out(Call(Graph, Game::StaticClass(), TEXT("GetTimeSeconds")));
     auto* Due = Call(Graph, Math::StaticClass(), TEXT("GreaterEqual_FloatFloat"));
     Wire(Now, Pin(Due, TEXT("A")));
@@ -148,9 +151,22 @@ void RunChain(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, const TA
         if (SaveClass) Record(Graph, Stopped, SaveClass, Append(Graph, nullptr, TEXT("VM_chain_complete")));
     }
 
+    auto* Submit = Then(More);
+    UK2Node_MacroInstance* Batch = nullptr;
+    UEdGraphPin* Bag = nullptr;
+    if (StockOnly)
+    {
+        Bag = Out(Call(Graph, AFSDPlayerState::StaticClass(), TEXT("GetPlayerResourceComponent"), nullptr, MinerState));
+        Submit = When(Graph, When(Graph, Submit, Valid(Graph, MinerState)), Valid(Graph, Bag));
+        Submit = BeginStockBatch(Graph, Submit, Terrain, Masks);
+        Batch = ScanLoop(Graph, Submit);
+        Pin(Batch, TEXT("LastIndex"))->DefaultValue = FString::FromInt(StockBatchSize - 1);
+        // Never start the retry pass inside a first-pass batch.
+        Submit = When(Graph, Pin(Batch, TEXT("LoopBody")), Out(Below));
+    }
     auto* Entry = VectorArray(Graph, TEXT("Array_Get"), TEXT("ScanMatches"));
     auto* CutIndex = Cursor;
-    if (Guest)
+    if (StockOnly)
     {
         // Keep the ore attached near the original hit while clearing the far end.
         auto* Last = Out(VectorArray(Graph, TEXT("Array_LastIndex"), TEXT("ScanMatches")));
@@ -160,7 +176,7 @@ void RunChain(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, const TA
         CutIndex = Out(Reverse);
     }
     Wire(CutIndex, Pin(Entry, TEXT("Index")));
-    auto* Stored = Store(Graph, Then(More), TEXT("ScanCurrent"), Pin(Entry, TEXT("Item")));
+    auto* Stored = Store(Graph, Submit, TEXT("ScanCurrent"), Pin(Entry, TEXT("Item")));
     auto* Point = Read(Graph, TEXT("ScanCurrent"));
     auto* Next = Call(Graph, Math::StaticClass(), TEXT("Add_IntInt"));
     Wire(Cursor, Pin(Next, TEXT("A")));
@@ -183,7 +199,7 @@ void RunChain(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, const TA
     Wire(Now, Pin(NextCarve, TEXT("A")));
     Pin(NextCarve, TEXT("B"))->DefaultValue = Guest ? GuestCutInterval : FString::SanitizeFloat(SampleInterval);
     auto* Reserved = Store(Graph, CanDig, TEXT("NextCarveAt"), Out(NextCarve));
-    if (Guest) ApplyGuestCut(Graph, Reserved, Terrain, Point);
-    else if (StockOnly) ApplyStockCut(Graph, Reserved, Terrain, Point);
+    if (StockOnly) ApplyStockCut(Graph, Reserved, Terrain, Point, Guest);
     else ApplyMask(Graph, Reserved, Terrain, Point, OreName, Masks);
+    if (StockOnly) FinishStockBatch(Graph, Pin(Batch, TEXT("Completed")), Terrain, Bag);
 }

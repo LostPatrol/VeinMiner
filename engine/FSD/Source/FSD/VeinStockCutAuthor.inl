@@ -1,4 +1,4 @@
-// Build the experimental stock-only terrain writer for mixed-install lobbies.
+// Build the stock terrain writer for mixed-install lobbies.
 
 // Use an existing stock cube so every client can deserialize the collider operation.
 constexpr TCHAR StockCubePath[] = TEXT("/Game/Art/Carvers/SM_Carver_Cube_01.SM_Carver_Cube_01");
@@ -27,16 +27,15 @@ UEdGraphPin* FirstStockRound(UEdGraph* Graph)
     return Out(Match);
 }
 
-// Use a stock mesh reference, stock terrain material and original collider operation parameters.
+// Use a stock mesh reference so vanilla clients replay the same cut.
 UEdGraphPin* ApplyStockCut(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UEdGraphPin* Point,
-    bool SettleGuest = false)
+    bool Guest)
 {
-    auto* Empty = Read(Graph, TEXT("EmptyTerrainMaterial"), ADeepCSGWorld::StaticClass(), Terrain);
     auto* Path = Call(Graph, System::StaticClass(), TEXT("MakeSoftObjectPath"));
     Pin(Path, TEXT("PathString"))->DefaultValue = StockCubePath;
     auto* Reference = Call(Graph, System::StaticClass(), TEXT("Conv_SoftObjPathToSoftObjRef"));
     Wire(Out(Path), Pin(Reference, TEXT("SoftObjectPath")));
-    auto* Load = Call(Graph, System::StaticClass(), TEXT("LoadAsset_Blocking"), When(Graph, Exec, Valid(Graph, Empty)));
+    auto* Load = Call(Graph, System::StaticClass(), TEXT("LoadAsset_Blocking"), Exec);
     Wire(Out(Reference), Pin(Load, TEXT("Asset")));
     auto* Mesh = Node<UK2Node_DynamicCast>(Graph);
     Mesh->TargetType = UStaticMesh::StaticClass();
@@ -44,8 +43,8 @@ UEdGraphPin* ApplyStockCut(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terr
     Mesh->AllocateDefaultPins();
     Wire(Out(Load), Mesh->GetCastSourcePin());
     auto* Width = Call(Graph, Math::StaticClass(), TEXT("SelectFloat"));
-    Pin(Width, TEXT("A"))->DefaultValue = SettleGuest ? GuestCutScale : StockCutScale;
-    Pin(Width, TEXT("B"))->DefaultValue = SettleGuest ? GuestRetryScale : StockRetryScale;
+    Pin(Width, TEXT("A"))->DefaultValue = Guest ? GuestCutScale : StockCutScale;
+    Pin(Width, TEXT("B"))->DefaultValue = Guest ? GuestRetryScale : StockRetryScale;
     Wire(FirstStockRound(Graph), Pin(Width, TEXT("bPickA")));
     auto* Scale = Call(Graph, Math::StaticClass(), TEXT("MakeVector"));
     for (const auto* Axis : {TEXT("X"), TEXT("Y"), TEXT("Z")}) Wire(Out(Width), Pin(Scale, Axis));
@@ -58,10 +57,11 @@ UEdGraphPin* ApplyStockCut(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terr
     auto* Carve = Call(Graph, ADeepCSGWorld::StaticClass(), TEXT("CarveWithMeshUsingTransform"),
         When(Graph, Then(Load), Valid(Graph, Mesh->GetCastResultPin())), Terrain);
     Wire(Mesh->GetCastResultPin(), Pin(Carve, TEXT("StaticMesh")));
-    Wire(Empty, Pin(Carve, TEXT("Material")));
+    // Leave Material null to carve real air. Explicit TM_Empty writes a filled black cell.
     Wire(Out(Transform), Pin(Carve, TEXT("Transform")));
     Pin(Carve, TEXT("CarveFilter"))->DefaultValue = TEXT("ReplaceSolid");
-    Pin(Carve, TEXT("Precious"))->DefaultValue = SettleGuest ? TEXT("Ignore") : TEXT("TurnIntoGems");
+    // The batch credits the miner directly and spawns only the unaccepted remainder.
+    Pin(Carve, TEXT("Precious"))->DefaultValue = TEXT("Ignore");
     Pin(Carve, TEXT("CarverSize"))->DefaultValue = TEXT("CARVE_CELL_SIZE_25");
     return Then(Carve);
 }

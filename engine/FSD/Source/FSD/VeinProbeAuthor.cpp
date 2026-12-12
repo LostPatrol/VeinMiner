@@ -1,4 +1,4 @@
-// Generate a host-only Blueprint that observes native digging and samples CSG material reads.
+// Generate and package Vein Miner's gameplay, settings and diagnostic Blueprints.
 #include "VeinProbeAuthor.h"
 #include "VeinTerrainTypes.h"
 
@@ -14,19 +14,28 @@
 #include "GameFramework/InputSettings.h"
 #include "K2Node_BreakStruct.h"
 #include "K2Node_CallArrayFunction.h"
+#include "K2Node_ClassDynamicCast.h"
+#include "K2Node_ComponentBoundEvent.h"
+#include "K2Node_CustomEvent.h"
 #include "K2Node_DynamicCast.h"
 #include "K2Node_Event.h"
 #include "K2Node_ExecutionSequence.h"
+#include "K2Node_FunctionEntry.h"
+#include "K2Node_FunctionResult.h"
+#include "K2Node_GetClassDefaults.h"
 #include "K2Node_IfThenElse.h"
 #include "K2Node_MacroInstance.h"
+#include "K2Node_MakeArray.h"
 #include "K2Node_MakeStruct.h"
 #include "K2Node_VariableGet.h"
 #include "K2Node_VariableSet.h"
 #include "Kismet/KismetArrayLibrary.h"
 #include "Kismet/KismetInputLibrary.h"
+#include "Kismet/KismetInternationalizationLibrary.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetMathLibrary.h"
 #include "Kismet/KismetStringLibrary.h"
+#include "Kismet/KismetTextLibrary.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
@@ -34,6 +43,25 @@
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
 #include "Modules/ModuleManager.h"
+#include "Blueprint/UserWidget.h"
+#include "Blueprint/WidgetBlueprintGeneratedClass.h"
+#include "Blueprint/WidgetBlueprintLibrary.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/Border.h"
+#include "Components/Button.h"
+#include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/CheckBox.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
+#include "Components/InputKeySelector.h"
+#include "Components/ScrollBox.h"
+#include "Components/SizeBox.h"
+#include "Components/SpinBox.h"
+#include "Components/TextBlock.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
+#include "WidgetBlueprint.h"
 
 IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl, FSD, "FSD");
 
@@ -276,8 +304,9 @@ UEdGraphPin* SampleInterior(UEdGraph* Graph, UEdGraphPin* Label, UEdGraphPin* Te
 
 #include "VeinTopologyAuthor.inl"
 #include "VeinStockCutAuthor.inl"
-UEdGraphPin* CoopCast(UEdGraph* Graph, UEdGraphPin* Object, UClass* Type);
 UK2Node_MacroInstance* ForEachMapping(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Array);
+struct FVeinMask;
+UEdGraphPin* IsSupportedOre(UEdGraph* Graph, UEdGraphPin* Ore, const TArray<FVeinMask>& Masks);
 #include "VeinGuestCutAuthor.inl"
 #include "VeinChainProbe.inl"
 #include "VeinGameplayAuthor.inl"
@@ -384,6 +413,10 @@ void Save(UBlueprint* BP, bool Tick = false)
         *FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension())));
 }
 
+#include "VeinSettingsAuthor.inl"
+#include "VeinHubAuthor.inl"
+#include "VeinModeAuthor.inl"
+
 // Author a stock CSG box whose only solid-to-empty transition matches one ore.
 UClass* GenerateMask(const TCHAR* MaskPath, const TCHAR* OreName)
 {
@@ -476,7 +509,8 @@ UClass* GenerateGuestSeat(const TArray<FVeinMask>& Ores)
     TopologyMembers(BP, true);
     ChainMembers(BP);
     StockCutMembers(BP);
-    GuestCutMembers(BP);
+    StockPayoutMembers(BP);
+    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("GuestRemovalSeen"), MemberType(K2::PC_Boolean)));
     FEdGraphPinType Text;
     Text.PinCategory = K2::PC_String;
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("CoopLastLabel"), Text));
@@ -490,21 +524,16 @@ UClass* GenerateGuestSeat(const TArray<FVeinMask>& Ores)
     auto* FindTerrain = Call(Graph, Game::StaticClass(), TEXT("GetActorOfClass"), Then(Tick));
     GetDefault<K2>()->TrySetDefaultObject(*Pin(FindTerrain, TEXT("ActorClass")), ADeepCSGWorld::StaticClass());
     auto* Terrain = CoopCast(Graph, Out(FindTerrain), ADeepCSGWorld::StaticClass());
-    auto* Ready = Node<UK2Node_ExecutionSequence>(Graph);
-    Ready->AllocateDefaultPins();
-    Wire(When(Graph, Then(FindTerrain), Valid(Graph, Terrain)), Pin(Ready, TEXT("execute")));
-    UpdateGuestReward(Graph, Ready->GetThenPinGivenIndex(0), Owner);
+    auto* Ready = When(Graph, Then(FindTerrain), Valid(Graph, Terrain));
     auto* Update = Node<UK2Node_ExecutionSequence>(Graph);
     Update->AllocateDefaultPins();
     for (int32 Index = 0; Index < 3; ++Index) Update->AddInputPin();
-    Wire(When(Graph, When(Graph, Ready->GetThenPinGivenIndex(1), Valid(Graph, Owner)), Valid(Graph, Digger)), Pin(Update, TEXT("execute")));
+    Wire(When(Graph, When(Graph, Ready, Valid(Graph, Owner)), Valid(Graph, Digger)), Pin(Update, TEXT("execute")));
     auto* Watch = When(Graph, Update->GetThenPinGivenIndex(0), Read(Graph, TEXT("ArmedForBreak")));
     RecordCarve(Graph, Watch, Terrain, nullptr, Digger);
     ConfirmBreak(Graph, Update->GetThenPinGivenIndex(1), Terrain, nullptr, true, true);
-    RunChain(Graph, Update->GetThenPinGivenIndex(2), Terrain, Ores, nullptr, true, true);
-    auto* Available = Call(Graph, Math::StaticClass(), TEXT("Not_PreBool"));
-    Wire(HasGuestCredit(Graph), Pin(Available, TEXT("A")));
-    PrepareCoopSeat(Graph, When(Graph, Update->GetThenPinGivenIndex(3), Out(Available)), Terrain, Owner, Digger, Ores);
+    RunChain(Graph, Update->GetThenPinGivenIndex(2), Terrain, Ores, nullptr, Owner, true);
+    PrepareCoopSeat(Graph, Update->GetThenPinGivenIndex(3), Terrain, Owner, Digger, Ores);
     RunTopology(Graph, Update->GetThenPinGivenIndex(4), Terrain, nullptr, true);
     Save(BP, true);
     return BP->GeneratedClass;
@@ -523,9 +552,20 @@ void GenerateGameplay(bool StockOnly, bool Coop)
     TopologyMembers(BP, StockOnly);
     ChainMembers(BP);
     InputMembers(BP);
-    if (StockOnly) StockCutMembers(BP);
-    if (Coop) CoopMembers(BP);
+    if (StockOnly)
+    {
+        StockCutMembers(BP);
+        StockPayoutMembers(BP);
+    }
+    if (Coop)
+    {
+        CoopMembers(BP);
+        AddHubMember(BP);
+        check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("ModeBadge"),
+            MemberType(K2::PC_Object, UUserWidget::StaticClass())));
+    }
     auto* SeatClass = Coop ? GenerateGuestSeat(Masks) : nullptr;
+    auto* SettingsClass = Coop ? GenerateSettingsSave() : nullptr;
     FEdGraphPinType IntType;
     IntType.PinCategory = K2::PC_Int;
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("ObservedCarves"), IntType));
@@ -543,9 +583,13 @@ void GenerateGameplay(bool StockOnly, bool Coop)
     auto* Eligible = When(Graph, Then(FindTerrain), Valid(Graph, Terrain));
     if (Coop)
     {
+        auto* LocalSteps = Node<UK2Node_ExecutionSequence>(Graph);
+        LocalSteps->AllocateDefaultPins();
+        Wire(Eligible, Pin(LocalSteps, TEXT("execute")));
+        UpdateModeBadge(Graph, LocalSteps->GetThenPinGivenIndex(1), GenerateModeBadge());
         auto* NetSide = Node<UK2Node_IfThenElse>(Graph);
         NetSide->AllocateDefaultPins();
-        Wire(Eligible, Pin(NetSide, TEXT("execute")));
+        Wire(LocalSteps->GetThenPinGivenIndex(0), Pin(NetSide, TEXT("execute")));
         Wire(Host, Pin(NetSide, TEXT("Condition")));
         UpdateCoopClient(Graph, Pin(NetSide, TEXT("else")), Terrain, Masks);
         auto* HostSteps = Node<UK2Node_ExecutionSequence>(Graph);
@@ -563,14 +607,25 @@ void GenerateGameplay(bool StockOnly, bool Coop)
     auto* Watch = When(Graph, Update->GetThenPinGivenIndex(0), Read(Graph, TEXT("ArmedForBreak")));
     RecordCarve(Graph, Watch, Terrain, nullptr);
     ConfirmBreak(Graph, Update->GetThenPinGivenIndex(1), Terrain, nullptr, StockOnly);
-    RunChain(Graph, Update->GetThenPinGivenIndex(2), Terrain, Masks, nullptr, StockOnly);
+    auto* LocalState = StockOnly ? CoopState(Graph, CoopController(Graph)) : nullptr;
+    RunChain(Graph, Update->GetThenPinGivenIndex(2), Terrain, Masks, nullptr, LocalState);
     UpdateGameplayInput(Graph, Update->GetThenPinGivenIndex(3), Terrain, Masks);
     RunTopology(Graph, Update->GetThenPinGivenIndex(4), Terrain, nullptr, StockOnly);
     auto* End = Then(Event(Graph, TEXT("ReceiveEndPlay")));
     if (Coop)
     {
+        auto* Begin = Then(Event(Graph, TEXT("ReceiveBeginPlay")));
+        auto* Startup = Node<UK2Node_ExecutionSequence>(Graph);
+        Startup->AllocateDefaultPins();
+        Wire(Begin, Pin(Startup, TEXT("execute")));
+        ReadSettingsIntoCave(Graph, Startup->GetThenPinGivenIndex(0), SettingsClass, SeatClass);
+        ReadSettingsIntoCave(Graph, Then(VeinCustomEvent(Graph, ReloadSettingsEvent)), SettingsClass, SeatClass);
+        StartHubDiscovery(Graph, Startup->GetThenPinGivenIndex(1));
+
         auto* Cleanup = Node<UK2Node_ExecutionSequence>(Graph);
         Cleanup->AllocateDefaultPins();
+        Cleanup->AddInputPin();
+        ClearModeBadge(Graph, Cleanup->GetThenPinGivenIndex(2));
         Wire(End, Pin(Cleanup, TEXT("execute")));
         RestoreOnEndPlay(Graph, Cleanup->GetThenPinGivenIndex(0));
         auto* PC = CoopController(Graph);
@@ -579,6 +634,7 @@ void GenerateGameplay(bool StockOnly, bool Coop)
     else RestoreOnEndPlay(Graph, End);
     Save(BP, true);
     SaveGameplayDefaults(BP);
+    if (Coop) GenerateHubAssets(BP->GeneratedClass, SettingsClass);
 }
 
 // Pass only the probe's owned assets to MINT's mod registry.
@@ -591,7 +647,9 @@ bool FilterRegistry(const FString& InputPath, const FString& OutputPath, bool Ga
     if (Gameplay)
     {
         Packages.Add(FName(GameplayPath));
-        if (Coop) Packages.Add(FName(CoopSeatPath));
+        if (Coop)
+            for (const auto* Path : {CoopSeatPath, SettingsSavePath, HubPagePath, HubRegistrarPath, RigInitPath, ModeBadgePath})
+                Packages.Add(FName(Path));
         if (!StockOnly)
             for (const auto* OreName : OreNames) Packages.Add(FName(*GameplayMaskPath(OreName)));
     }

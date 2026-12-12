@@ -8,7 +8,7 @@ public class FSD : ModuleRules
     {
         PrivateDependencyModuleNames.AddRange(new[] {
             "Core", "CoreUObject", "Engine", "InputCore", "UnrealEd", "BlueprintGraph",
-            "KismetCompiler", "AssetRegistry", "FSDEngine"
+            "KismetCompiler", "AssetRegistry", "FSDEngine", "UMG", "UMGEditor", "Slate", "SlateCore"
         });
     }
 }
