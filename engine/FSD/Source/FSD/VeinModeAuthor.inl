@@ -1,4 +1,4 @@
-// Author a local, non-interactive indicator for toggled chain mining.
+// Author a local, non-interactive indicator for chain mining.
 
 // The cave owns the indicator even if Mod Hub is absent.
 constexpr TCHAR ModeBadgePath[] = TEXT("/Game/VeinMiner/WBP_VeinMode");
@@ -38,13 +38,10 @@ void ClearModeBadge(UEdGraph* Graph, UEdGraphPin* Exec)
     StoreLiteral(Graph, Then(Remove), TEXT("ModeBadge"), TEXT(""));
 }
 
-// Reflect the current toggle, independently of mouse input.
+// Use the same resolved state as mining, including the time a hold key is down.
 void UpdateModeBadge(UEdGraph* Graph, UEdGraphPin* Exec, UClass* BadgeClass)
 {
-    auto* Active = Call(Graph, Math::StaticClass(), TEXT("BooleanAND"));
-    Wire(Read(Graph, TEXT("ToggleActivation")), Pin(Active, TEXT("A")));
-    Wire(Read(Graph, TEXT("ActivationLatched")), Pin(Active, TEXT("B")));
-    auto* Mode = VeinBranch(Graph, Exec, Out(Active));
+    auto* Mode = VeinBranch(Graph, Exec, Read(Graph, TEXT("ActivationLatched")));
     ClearModeBadge(Graph, Pin(Mode, TEXT("else")));
     auto* Created = VeinBranch(Graph, Then(Mode), Valid(Graph, Read(Graph, TEXT("ModeBadge"))));
     auto* Local = Out(Call(Graph, Game::StaticClass(), TEXT("GetPlayerController")));

@@ -26,7 +26,7 @@ The game credits each strike to the miner who started the chain. Mining continue
 With [Mod Hub](https://mod.io/g/drg/m/mod-hub) installed, press **H** in the Space Rig or a mission and open **Vein Miner → Settings**.
 
 - **Activation key** defaults to the grave/tilde key. Click the binding and press the key you want.
-- **Toggle mode** is off by default. Turn it on to arm or disarm chain mining with a tap. A **VEIN MINER** label below the crosshair shows when it’s armed. In both modes your fire and pickaxe controls stay unchanged.
+- **Toggle mode** is off by default. Hold the activation key until your pickaxe breaks ore. With toggle mode on, tap once to arm chain mining and again to disarm it. In both modes, **VEIN MINER** appears below the crosshair while armed. Your fire and pickaxe controls stay unchanged.
 - **Max chain cells** under **Host settings** defaults to 640 and accepts 1–1024 terrain sample points per chain. The host's limit applies to all chains in the lobby.
 
 Select **Apply** to save your preferences on this machine. Changes also apply in the current mission. Each player with the Pak can choose their own key and activation mode. Mod Hub is optional for gameplay.
