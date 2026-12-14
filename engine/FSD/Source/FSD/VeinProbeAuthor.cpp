@@ -305,6 +305,7 @@ UEdGraphPin* SampleInterior(UEdGraph* Graph, UEdGraphPin* Label, UEdGraphPin* Te
 
 #include "VeinTopologyAuthor.inl"
 UK2Node_MacroInstance* ForEachMapping(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Array);
+UEdGraphPin* CoopCast(UEdGraph* Graph, UEdGraphPin* Object, UClass* Type);
 #include "VeinStockCutAuthor.inl"
 struct FVeinMask;
 UEdGraphPin* IsSupportedOre(UEdGraph* Graph, UEdGraphPin* Ore, const TArray<FVeinMask>& Masks);
@@ -510,7 +511,6 @@ UClass* GenerateGuestSeat(const TArray<FVeinMask>& Ores)
     TopologyMembers(BP, true);
     ChainMembers(BP);
     StockCutMembers(BP);
-    StockPayoutMembers(BP);
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("GuestRemovalSeen"), MemberType(K2::PC_Boolean)));
     FEdGraphPinType Text;
     Text.PinCategory = K2::PC_String;
@@ -535,12 +535,12 @@ UClass* GenerateGuestSeat(const TArray<FVeinMask>& Ores)
     Wire(Ready, Pin(Connected, TEXT("execute")));
     Wire(Valid(Graph, Owner), Pin(Connected, TEXT("Condition")));
     auto* Interrupted = When(Graph, Pin(Connected, TEXT("else")), Read(Graph, TEXT("ChainActive")));
-    FlushStockDrops(Graph, StoreLiteral(Graph, Interrupted, TEXT("ChainActive"), TEXT("false")));
+    StoreLiteral(Graph, Interrupted, TEXT("ChainActive"), TEXT("false"));
     Wire(When(Graph, Then(Connected), Valid(Graph, Digger)), Pin(Update, TEXT("execute")));
     auto* Watch = When(Graph, Update->GetThenPinGivenIndex(0), Read(Graph, TEXT("ArmedForBreak")));
     RecordCarve(Graph, Watch, Terrain, nullptr, Digger);
     ConfirmBreak(Graph, Update->GetThenPinGivenIndex(1), Terrain, nullptr, true, true);
-    RunChain(Graph, Update->GetThenPinGivenIndex(2), Terrain, Ores, nullptr, Owner, true);
+    RunChain(Graph, Update->GetThenPinGivenIndex(2), Terrain, Ores, nullptr, Digger);
     PrepareCoopSeat(Graph, Update->GetThenPinGivenIndex(3), Terrain, Owner, Digger, Ores);
     RunTopology(Graph, Update->GetThenPinGivenIndex(4), Terrain, nullptr, true);
     Save(BP, true);
@@ -563,7 +563,6 @@ void GenerateGameplay(bool StockOnly, bool Coop)
     if (StockOnly)
     {
         StockCutMembers(BP);
-        StockPayoutMembers(BP);
     }
     if (Coop)
     {
@@ -615,8 +614,8 @@ void GenerateGameplay(bool StockOnly, bool Coop)
     auto* Watch = When(Graph, Update->GetThenPinGivenIndex(0), Read(Graph, TEXT("ArmedForBreak")));
     RecordCarve(Graph, Watch, Terrain, nullptr);
     ConfirmBreak(Graph, Update->GetThenPinGivenIndex(1), Terrain, nullptr, StockOnly);
-    auto* LocalState = StockOnly ? CoopState(Graph, CoopController(Graph)) : nullptr;
-    RunChain(Graph, Update->GetThenPinGivenIndex(2), Terrain, Masks, nullptr, LocalState);
+    auto* LocalMiner = StockOnly ? Out(Call(Graph, Game::StaticClass(), TEXT("GetPlayerPawn"))) : nullptr;
+    RunChain(Graph, Update->GetThenPinGivenIndex(2), Terrain, Masks, nullptr, LocalMiner);
     UpdateGameplayInput(Graph, Update->GetThenPinGivenIndex(3), Terrain, Masks);
     RunTopology(Graph, Update->GetThenPinGivenIndex(4), Terrain, nullptr, StockOnly);
     if (Coop)

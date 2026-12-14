@@ -7,8 +7,6 @@
 #include "VeinCoopTypes.h"
 #include "VeinTerrainTypes.generated.h"
 
-class UStaticMesh;
-
 UENUM(BlueprintType)
 enum class ELandscapeCellFilter : uint8
 {
@@ -71,20 +69,6 @@ class UTerrainMaterial : public UTerrainMaterialCore
 public:
     UPROPERTY(BlueprintReadWrite)
     int32 HitsNeededToMine = 0;
-
-    // Match the terrain material to the original inventory row.
-    UPROPERTY(BlueprintReadOnly)
-    UResourceData* ResourceData = nullptr;
-};
-
-UCLASS(BlueprintType)
-class UTerrainMaterialsCollection : public UDataAsset
-{
-    GENERATED_BODY()
-
-public:
-    UPROPERTY(BlueprintReadOnly)
-    TArray<UTerrainMaterial*> Materials;
 };
 
 UCLASS(Blueprintable)
@@ -95,10 +79,6 @@ class ADeepCSGWorld : public AActor
 public:
     UPROPERTY(BlueprintReadWrite, Transient)
     FTerrainLateJoinData LateJoinData;
-
-    // Use live material identities instead of hard references to editor placeholders.
-    UPROPERTY(BlueprintReadOnly)
-    UTerrainMaterialsCollection* TerrainMaterials = nullptr;
 
     // Read the first CSG cell matching the requested terrain filter.
     UFUNCTION(BlueprintCallable, BlueprintPure)
@@ -117,21 +97,7 @@ public:
     UFUNCTION(BlueprintCallable, BlueprintPure)
     bool InitialGenerationDone() const { return false; }
 
-    // Report the amount of this ore that still occupies the generated terrain.
-    UFUNCTION(BlueprintCallable)
-    float FindTotalVolumeOfMaterialInWorld(UTerrainMaterial* Material) { return 0.0f; }
-
-    // Commit queued terrain edits before another game-thread operation can enter.
-    UFUNCTION(BlueprintCallable)
-    void BaseLayerCommit(bool blocking, bool scheduleTesselation) {}
-
     // Apply a stock CSG builder operation using the supplied class and transform.
     UFUNCTION(BlueprintCallable)
     void CarveWithCSGBuild(TSubclassOf<ACSGBuilder> CSGModel, const FTransform& Transform) {}
-
-    // Submit a synchronized stock collider carve with the finest stock cell size.
-    UFUNCTION(BlueprintCallable)
-    void CarveWithMeshUsingTransform(UStaticMesh* StaticMesh, UTerrainMaterial* Material,
-        ECarveFilterType CarveFilter, const FTransform& Transform, float ExpensiveNoise,
-        EPreciousMaterialOptions Precious, CarveOptionsCellSize CarverSize) {}
 };

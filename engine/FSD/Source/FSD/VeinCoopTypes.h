@@ -7,63 +7,25 @@
 #include "GameFramework/PlayerState.h"
 #include "VeinCoopTypes.generated.h"
 
+// Reflected authoring declarations only. The running game owns the actual pickaxe and its RPC.
 UCLASS(BlueprintType)
-class UResourceData : public UPrimaryDataAsset
-{
-    GENERATED_BODY()
-};
-
-// Stock pickups already have replicated classes on unmodified clients.
-UCLASS()
-class AResourceChunk : public AActor
-{
-    GENERATED_BODY()
-};
-
-UCLASS()
-class ACaveWorm : public AActor
+class APickaxeItem : public AActor
 {
     GENERATED_BODY()
 
 public:
-    // Reuse the game's drop factory so fractional overflow remains collectible.
-    UFUNCTION(BlueprintCallable, meta=(WorldContext="WorldContext"))
-    static AResourceChunk* SpawnResource(UObject* WorldContext, UResourceData* Data, float Size,
-        FTransform Transform, FVector Impulse, FVector DropOffset) { return nullptr; }
-};
-
-UCLASS(BlueprintType)
-class UCappedResource : public UObject
-{
-    GENERATED_BODY()
-
-public:
-    // Preserve the original carrying limit and resource update notifications.
-    UPROPERTY(BlueprintReadOnly)
-    float currentAmount = 0.0f;
-
-    UPROPERTY(BlueprintReadOnly)
-    float MaxAmount = 0.0f;
-
     UFUNCTION(BlueprintCallable)
-    float Add(float amount) { return 0.0f; }
+    void Server_DigBlock(FVector carvePos, FVector carveDirection, int32 TerrainMaterial, bool isSpecial) {}
 };
 
 UCLASS(BlueprintType)
-class UResourcesComponent : public UActorComponent
+class UInventoryComponent : public UActorComponent
 {
     GENERATED_BODY()
 
 public:
-    // Initialize the original inventory row on its authoritative copy.
-    UFUNCTION(BlueprintCallable)
-    UCappedResource* GetResource(UResourceData* Data, bool createIfAmountIsZero) { return nullptr; }
-};
-
-UCLASS(BlueprintType)
-class UPlayerResourceComponent : public UResourcesComponent
-{
-    GENERATED_BODY()
+    UPROPERTY(BlueprintReadOnly)
+    APickaxeItem* MiningItem = nullptr;
 };
 
 UCLASS(BlueprintType)
@@ -81,10 +43,6 @@ public:
 
     UPROPERTY(BlueprintReadOnly)
     APawn* PlayerCharacter = nullptr;
-
-    // Obtain the actual chain owner's backpack on the listen server.
-    UFUNCTION(BlueprintCallable, BlueprintPure)
-    UPlayerResourceComponent* GetPlayerResourceComponent() { return nullptr; }
 };
 
 UCLASS(BlueprintType)

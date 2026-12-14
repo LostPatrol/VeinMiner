@@ -3,11 +3,11 @@
 
 ![Vein Miner cover with a pickaxe and a Nitra vein](docs/media/cover.png)
 
-Hold the grave/tilde key and use your normal pickaxe control to mine connected ore in Deep Rock Galactic. A chain begins when your pickaxe first breaks ore. On a fresh vein, that usually takes one swing for Nitra and Morkite or two for Gold, Hollomite, Bismor, Croppa, Magnite and Dystrum.
+Hold the grave/tilde key and use your normal pickaxe control to mine connected ore in Deep Rock Galactic. A chain begins when your pickaxe first breaks ore. A single power attack can start a chain on hard ore such as Gold. Follow-up strikes leave the power attack cooldown alone. On a fresh vein, that usually takes one swing for Nitra and Morkite or two for Gold, Hollomite, Bismor, Croppa, Magnite and Dystrum.
 
 ![One pickaxe swing starts a Nitra chain in an ice cave](docs/media/chain-mining.gif)
 
-*An earlier build mining a test vein in game with the HUD hidden. One swing put 8.31 Nitra in the backpack and left no loose Nitra on the ground. The current build uses rounded cuts.*
+*An earlier build mining a test vein in game with the HUD hidden. One swing put 8.31 Nitra in the backpack and left no loose Nitra on the ground.*
 
 ## Install
 
@@ -15,9 +15,9 @@ Download a ZIP from [GitHub releases](https://github.com/LostPatrol/VeinMiner/re
 
 **The host must install the Pak. Guest installation is optional.** Guests with the same Pak can start chains. Guests using the original game can join, mine normally, and see the synchronized terrain.
 
-The host runs each chain. Rounded cuts can also remove nearby rock or neighboring ore. The chain follows only the original ore type.
+The host follows the connected vein with a short series of automatic pickaxe strikes. Each strike targets the original ore type. Like ordinary mining, it can break nearby rock, clip neighboring ore, or leave small patches behind. Your Bosco stays on its current task.
 
-The swing that breaks the ore works as usual. After that, the chain puts all supported ore it removes directly into the triggering miner's backpack, including any clipped from a neighboring vein. This works in solo play and for both hosts and guests. The chain keeps going with a full backpack. Only overflow drops where the chain started, so anyone can pick it up.
+The game credits each strike to the miner who started the chain. Mining continues when their backpack fills up. Overflow drops along the vein for anyone to collect. Small fragments can also fall loose when rock breaks away, even with room in the backpack.
 
 ## Configure
 
