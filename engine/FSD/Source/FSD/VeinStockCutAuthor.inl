@@ -5,6 +5,7 @@ constexpr TCHAR StrikeReachSquared[] = TEXT("38025.0"); // 195 cm
 constexpr TCHAR StrikeStep[] = TEXT("96.0");
 constexpr TCHAR DensityGrid[] = TEXT("72.0"); // three sample spacings
 constexpr TCHAR StrikeLimit[] = TEXT("36");
+constexpr TCHAR CleanupLimit[] = TEXT("2"); // Includes retries and counts against StrikeLimit.
 constexpr TCHAR ChainLifetime[] = TEXT("4.5");
 
 void StockCutMembers(UBlueprint* BP)
@@ -14,12 +15,13 @@ void StockCutMembers(UBlueprint* BP)
     Vector.PinSubCategoryObject = TBaseStructure<FVector>::Get();
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("StrikeTarget"), Vector));
     Vector.ContainerType = EPinContainerType::Array;
-    for (auto* Name : {TEXT("StrikePath"), TEXT("StrikePending"), TEXT("StrikeKept"), TEXT("DensityCells")})
+    for (auto* Name : {TEXT("StrikePath"), TEXT("StrikePending"), TEXT("StrikeKept"), TEXT("DensityCells"), TEXT("StrikeRemnants")})
         check(FBlueprintEditorUtils::AddMemberVariable(BP, Name, Vector));
 
     FEdGraphPinType Count;
     Count.PinCategory = K2::PC_Int;
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("DensityIndex"), Count));
+    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("CleanupStrikes"), Count));
     Count.ContainerType = EPinContainerType::Array;
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("DensityCounts"), Count));
     FEdGraphPinType Number;
@@ -30,6 +32,7 @@ void StockCutMembers(UBlueprint* BP)
     Flag.PinCategory = K2::PC_Boolean;
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("CheckStrike"), Flag));
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("HasDistantOre"), Flag));
+    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("CleanupActive"), Flag));
 }
 
 // A failed guard stops this worker. No unclaimed balance is kept between strikes.
@@ -47,6 +50,9 @@ UEdGraphPin* StartStrikes(UEdGraph* Graph, UEdGraphPin* Exec)
     Pin(End, TEXT("B"))->DefaultValue = ChainLifetime;
     auto* Start = Store(Graph, Exec, TEXT("StrikeDeadline"), Out(End));
     Start = StoreLiteral(Graph, Start, TEXT("CheckStrike"), TEXT("false"));
+    Start = StoreLiteral(Graph, Start, TEXT("CleanupActive"), TEXT("false"));
+    Start = StoreLiteral(Graph, Start, TEXT("CleanupStrikes"), TEXT("0"));
+    Start = Then(VectorArray(Graph, TEXT("Array_Clear"), TEXT("StrikeRemnants"), Start));
     auto* Reset = VectorArray(Graph, TEXT("Array_Clear"), TEXT("StrikePath"), Start);
     auto* Seed = AddSample(Graph, Then(Reset), TEXT("StrikePath"), Read(Graph, TEXT("ScanSeed")));
     return Store(Graph, Seed, TEXT("StrikePending"), Read(Graph, TEXT("ScanMatches")));
@@ -102,12 +108,27 @@ void RankStrike(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Point, UEdGraph
     Store(Graph, Winner, TEXT("StrikeTarget"), Point);
 }
 
+// A pass without a density winner has at most one live sample per local cell.
+// Save those samples across backtracking, leaving unexplored distant points alone.
+UEdGraphPin* RememberSingletons(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Origin)
+{
+    auto* Loop = ForEachMapping(Graph, Exec, Read(Graph, TEXT("StrikePending")));
+    auto* Point = Pin(Loop, TEXT("Array Element"));
+    auto* Distance = Call(Graph, Math::StaticClass(), TEXT("Vector_DistanceSquared"));
+    Wire(Point, Pin(Distance, TEXT("V1")));
+    Wire(Origin, Pin(Distance, TEXT("V2")));
+    auto* Local = Call(Graph, Math::StaticClass(), TEXT("LessEqual_FloatFloat"));
+    Wire(Out(Distance), Pin(Local, TEXT("A")));
+    Pin(Local, TEXT("B"))->DefaultValue = StrikeReachSquared;
+    AddSample(Graph, When(Graph, Pin(Loop, TEXT("LoopBody")), Out(Local)), TEXT("StrikeRemnants"), Point);
+    return Pin(Loop, TEXT("Completed"));
+}
+
 // Keep distant branches for later and discard missing ore permanently. Once the current
 // branch runs out, pop one position per tick instead of rescanning every branch at once.
-UEdGraphPin* SelectStrike(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UEdGraphPin* AfterSuccess)
+UEdGraphPin* SelectStrike(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain)
 {
     auto* Reset = StoreLiteral(Graph, Exec, TEXT("StrikeScore"), TEXT("0.0"));
-    Wire(AfterSuccess, Pin(Reset->GetOwningNode(), TEXT("execute")));
     Reset = StoreLiteral(Graph, Reset, TEXT("HasDistantOre"), TEXT("false"));
     for (auto* Name : {TEXT("DensityCells"), TEXT("DensityCounts"), TEXT("StrikeKept")})
         Reset = Then(VectorArray(Graph, TEXT("Array_Clear"), Name, Reset));
@@ -123,8 +144,15 @@ UEdGraphPin* SelectStrike(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terra
     Wire(Origin, Pin(Dist, TEXT("V2")));
     auto* Outside = Call(Graph, Math::StaticClass(), TEXT("Greater_FloatFloat"));
     Wire(Out(Dist), Pin(Outside, TEXT("A")));
-    Pin(Outside, TEXT("B"))->DefaultValue = TEXT("2916.0"); // 54 cm cleared core
+    Pin(Outside, TEXT("B"))->DefaultValue = TEXT("2916.0"); // 54 cm core, excluded from dense ranking
     auto* Fresh = When(Graph, Pin(Loop, TEXT("LoopBody")), Out(Outside));
+    // A native carve can leave a thin lip inside the core. Never queue the strike
+    // center itself: it already had its ordinary retry.
+    auto* OffCenter = Call(Graph, Math::StaticClass(), TEXT("Greater_FloatFloat"));
+    Wire(Out(Dist), Pin(OffCenter, TEXT("A")));
+    auto* Rim = When(Graph, Pin(Fresh->GetOwningNode(), TEXT("else")), Out(OffCenter));
+    auto* Remains = When(Graph, Rim, SampleOre(Graph, Terrain, Point, Read(Graph, TEXT("ScanOre"))));
+    AddSample(Graph, Remains, TEXT("StrikeRemnants"), Point);
     auto* Near = Call(Graph, Math::StaticClass(), TEXT("LessEqual_FloatFloat"));
     Wire(Out(Dist), Pin(Near, TEXT("A")));
     Pin(Near, TEXT("B"))->DefaultValue = StrikeReachSquared;
@@ -142,13 +170,45 @@ UEdGraphPin* SelectStrike(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terra
     auto* Chosen = When(Graph, Kept, Out(Found));
     auto* Back = Call(Graph, Math::StaticClass(), TEXT("Greater_IntInt"));
     Wire(Last, Pin(Back, TEXT("A")));
-    // Do not wait one guest tick per previous strike once all remaining ore is local.
-    auto* Distant = RequireStrike(Graph, Pin(Chosen->GetOwningNode(), TEXT("else")), Read(Graph, TEXT("HasDistantOre")));
-    auto* Branch = RequireStrike(Graph, Distant, Out(Back));
+    auto* Saved = RememberSingletons(Graph, Pin(Chosen->GetOwningNode(), TEXT("else")), Origin);
+    auto* CanBacktrack = Call(Graph, Math::StaticClass(), TEXT("BooleanAND"));
+    Wire(Read(Graph, TEXT("HasDistantOre")), Pin(CanBacktrack, TEXT("A")));
+    Wire(Out(Back), Pin(CanBacktrack, TEXT("B")));
+    auto* Branch = When(Graph, Saved, Out(CanBacktrack));
     auto* Pop = VectorArray(Graph, TEXT("Array_Remove"), TEXT("StrikePath"), Branch);
     Wire(Last, Pin(Pop, TEXT("IndexToRemove")));
-    auto* Push = AddSample(Graph, Chosen, TEXT("StrikePath"), Read(Graph, TEXT("StrikeTarget")));
+    auto* Any = Call(Graph, Math::StaticClass(), TEXT("Greater_IntInt"));
+    Wire(Out(VectorArray(Graph, TEXT("Array_Length"), TEXT("StrikeRemnants"))), Pin(Any, TEXT("A")));
+    auto* Finish = RequireStrike(Graph, Pin(Branch->GetOwningNode(), TEXT("else")), Out(Any));
+    StoreLiteral(Graph, Finish, TEXT("CleanupActive"), TEXT("true"));
+
+    // A point that was isolated at the edge of one search can win on another branch.
+    auto* Remove = VectorArray(Graph, TEXT("Array_RemoveItem"), TEXT("StrikeRemnants"), Chosen);
+    Wire(Read(Graph, TEXT("StrikeTarget")), Pin(Remove, TEXT("Item")));
+    auto* Push = AddSample(Graph, Then(Remove), TEXT("StrikePath"), Read(Graph, TEXT("StrikeTarget")));
     return StoreLiteral(Graph, Push, TEXT("CheckStrike"), TEXT("true"));
+}
+
+// Check at most 32 saved points per update. A later strike or another player may
+// already have cleared them. Consume each point once, with the usual single retry.
+UEdGraphPin* SelectRemnant(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain)
+{
+    auto* Loop = ScanLoop(Graph, Exec);
+    Pin(Loop, TEXT("LastIndex"))->DefaultValue = TEXT("31");
+    auto* Last = Out(VectorArray(Graph, TEXT("Array_LastIndex"), TEXT("StrikeRemnants")));
+    auto* Empty = Call(Graph, Math::StaticClass(), TEXT("Less_IntInt"));
+    Wire(Last, Pin(Empty, TEXT("A")));
+    auto* Done = When(Graph, Pin(Loop, TEXT("LoopBody")), Out(Empty));
+    auto* Stop = StoreLiteral(Graph, Done, TEXT("ChainActive"), TEXT("false"));
+    Wire(Stop, Pin(Loop, TEXT("Break")));
+    auto* Item = VectorArray(Graph, TEXT("Array_Get"), TEXT("StrikeRemnants"));
+    Wire(Last, Pin(Item, TEXT("Index")));
+    auto* Save = Store(Graph, Pin(Done->GetOwningNode(), TEXT("else")), TEXT("StrikeTarget"), Pin(Item, TEXT("Item")));
+    auto* Pop = VectorArray(Graph, TEXT("Array_Remove"), TEXT("StrikeRemnants"), Save);
+    Wire(Last, Pin(Pop, TEXT("IndexToRemove")));
+    auto* Live = When(Graph, Then(Pop), SampleOre(Graph, Terrain, Read(Graph, TEXT("StrikeTarget")), Read(Graph, TEXT("ScanOre"))));
+    Wire(StoreLiteral(Graph, Live, TEXT("CheckStrike"), TEXT("true")), Pin(Loop, TEXT("Break")));
+    return When(Graph, Pin(Loop, TEXT("Completed")), Read(Graph, TEXT("CheckStrike")));
 }
 
 // The native dig owns both the replicated terrain operation and the miner's payout.
@@ -177,17 +237,31 @@ void RunStrikes(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UEdGra
     auto* Retry = When(Graph, Check, SampleOre(Graph, Terrain, Point, Read(Graph, TEXT("ScanOre"))));
     auto* Once = StoreLiteral(Graph, Retry, TEXT("CheckStrike"), TEXT("false"));
     auto* Cleared = StoreLiteral(Graph, Pin(Retry->GetOwningNode(), TEXT("else")), TEXT("CheckStrike"), TEXT("false"));
-    auto* Choose = SelectStrike(Graph, Pin(Check->GetOwningNode(), TEXT("else")), Terrain, Cleared);
+    auto* Cleanup = When(Graph, Pin(Check->GetOwningNode(), TEXT("else")), Read(Graph, TEXT("CleanupActive")));
+    Wire(Cleared, Pin(Cleanup->GetOwningNode(), TEXT("execute")));
+    auto* Choose = SelectStrike(Graph, Pin(Cleanup->GetOwningNode(), TEXT("else")), Terrain);
+    auto* Edge = SelectRemnant(Graph, Cleanup, Terrain);
 
     auto* Delay = Call(Graph, Math::StaticClass(), TEXT("Add_FloatFloat"));
     Wire(Now, Pin(Delay, TEXT("A")));
     Pin(Delay, TEXT("B"))->DefaultValue = StrikeInterval;
     auto* Schedule = Store(Graph, Choose, TEXT("NextCarveAt"), Out(Delay));
     Wire(Once, Pin(Schedule->GetOwningNode(), TEXT("execute")));
+    Wire(Edge, Pin(Schedule->GetOwningNode(), TEXT("execute")));
+    auto* Finishing = When(Graph, Schedule, Read(Graph, TEXT("CleanupActive")));
+    auto* Remaining = Call(Graph, Math::StaticClass(), TEXT("Less_IntInt"));
+    Wire(Read(Graph, TEXT("CleanupStrikes")), Pin(Remaining, TEXT("A")));
+    Pin(Remaining, TEXT("B"))->DefaultValue = CleanupLimit;
+    auto* Budget = RequireStrike(Graph, Finishing, Out(Remaining));
+    auto* Next = Call(Graph, Math::StaticClass(), TEXT("Add_IntInt"));
+    Wire(Read(Graph, TEXT("CleanupStrikes")), Pin(Next, TEXT("A")));
+    Pin(Next, TEXT("B"))->DefaultValue = TEXT("1");
+    auto* Spent = Store(Graph, Budget, TEXT("CleanupStrikes"), Out(Next));
     auto* Increment = Call(Graph, Math::StaticClass(), TEXT("Add_IntInt"));
     Wire(Read(Graph, TEXT("ChainCursor")), Pin(Increment, TEXT("A")));
     Pin(Increment, TEXT("B"))->DefaultValue = TEXT("1");
-    auto* Count = Store(Graph, Schedule, TEXT("ChainCursor"), Out(Increment));
+    auto* Count = Store(Graph, Spent, TEXT("ChainCursor"), Out(Increment));
+    Wire(Pin(Finishing->GetOwningNode(), TEXT("else")), Pin(Count->GetOwningNode(), TEXT("execute")));
     auto* Axis = Call(Graph, Math::StaticClass(), TEXT("MakeVector"));
     Pin(Axis, TEXT("X"))->DefaultValue = TEXT("1.0");
     auto* Probe = Ray(Graph, Terrain, Point, Out(Axis), PointRayLength, ELandscapeCellFilter::Any);

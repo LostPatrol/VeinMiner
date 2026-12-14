@@ -15,7 +15,7 @@ Download a ZIP from [GitHub releases](https://github.com/LostPatrol/VeinMiner/re
 
 **The host must install the Pak. Guest installation is optional.** Guests with the same Pak can start chains. Guests using the original game can join, mine normally, and see the synchronized terrain.
 
-The host follows the connected vein with a short series of automatic pickaxe strikes. Each strike targets the original ore type. Like ordinary mining, it can break nearby rock, clip neighboring ore, or leave small patches behind. Your Bosco stays on its current task.
+The host follows the connected vein with a short series of automatic pickaxe strikes. Once the main vein is mined, the chain can use up to two strikes to clear isolated patches of the same ore. Like ordinary mining, it can break nearby rock, clip neighboring ore, or leave small patches behind. Your Bosco stays on its current task.
 
 The game credits each strike to the miner who started the chain. Mining continues when their backpack fills up. Overflow drops along the vein for anyone to collect. Small fragments can also fall loose when rock breaks away, even with room in the backpack.
 
