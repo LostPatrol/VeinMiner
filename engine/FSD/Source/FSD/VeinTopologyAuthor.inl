@@ -37,6 +37,11 @@ void TopologyMembers(UBlueprint* BP, bool StockOnly = false)
     Vector.PinSubCategoryObject = TBaseStructure<FVector>::Get();
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("ScanSeed"), Vector));
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("ScanCurrent"), Vector));
+    if (StockOnly)
+    {
+        Vector.ContainerType = EPinContainerType::Set;
+        check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("ScanVisited"), Vector));
+    }
     Vector.ContainerType = EPinContainerType::Array;
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("ScanFrontier"), Vector));
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("ScanMatches"), Vector));
@@ -104,6 +109,35 @@ UEdGraphPin* AddPosition(UEdGraph* Graph, UEdGraphPin* Left, UEdGraphPin* Right,
     return Out(Add);
 }
 
+// Keep the queue in breadth-first order. Hash only exact integer offsets from the seed.
+UK2Node_CallFunction* VisitedSet(UEdGraph* Graph, const TCHAR* Operation, UEdGraphPin* Exec = nullptr)
+{
+    auto* Result = Call(Graph, UBlueprintSetLibrary::StaticClass(), Operation, Exec);
+    Wire(Read(Graph, TEXT("ScanVisited")), Pin(Result, TEXT("TargetSet")));
+    return Result;
+}
+
+void ExpandFrontier(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Point, UEdGraphPin* Current)
+{
+    auto* Match = VectorArray(Graph, TEXT("Array_Add"), TEXT("ScanMatches"), Exec);
+    Wire(Point, Pin(Match, TEXT("NewItem")));
+    auto* Directions = Node<UK2Node_ExecutionSequence>(Graph);
+    Directions->AllocateDefaultPins();
+    for (int32 I = 2; I < 6; ++I) Directions->AddInputPin();
+    Wire(Then(Match), Pin(Directions, TEXT("execute")));
+    for (int32 I = 0; I < 6; ++I)
+    {
+        auto* Next = AddPosition(Graph, Current, nullptr, StockNeighborOffsets[I]);
+        auto* Contains = VisitedSet(Graph, TEXT("Set_Contains"));
+        Wire(Next, Pin(Contains, TEXT("ItemToFind")));
+        auto* Seen = When(Graph, Directions->GetThenPinGivenIndex(I), Out(Contains));
+        auto* Mark = VisitedSet(Graph, TEXT("Set_Add"), Pin(Seen->GetOwningNode(), TEXT("else")));
+        Wire(Next, Pin(Mark, TEXT("NewItem")));
+        auto* AppendOffset = VectorArray(Graph, TEXT("Array_Add"), TEXT("ScanFrontier"), Then(Mark));
+        Wire(Next, Pin(AppendOffset, TEXT("NewItem")));
+    }
+}
+
 // Expand six face-connected neighbors only after confirming the current material.
 void RunTopology(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UClass* SaveClass, bool StockOnly = false)
 {
@@ -116,7 +150,15 @@ void RunTopology(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UClas
     auto* Ore = Read(Graph, TEXT("ScanOre"));
     auto* ClearFrontier = VectorArray(Graph, TEXT("Array_Clear"), TEXT("ScanFrontier"), When(Graph, Then(Reset), Valid(Graph, Ore)));
     auto* ClearMatches = VectorArray(Graph, TEXT("Array_Clear"), TEXT("ScanMatches"), Then(ClearFrontier));
-    auto* Loop = ScanLoop(Graph, AddSample(Graph, Then(ClearMatches), TEXT("ScanFrontier"), nullptr));
+    auto* Begin = Then(ClearMatches);
+    if (StockOnly)
+    {
+        auto* Clear = VisitedSet(Graph, TEXT("Set_Clear"), Begin);
+        auto* Seed = VisitedSet(Graph, TEXT("Set_Add"), Then(Clear));
+        Pin(Seed, TEXT("NewItem"))->DefaultValue = TEXT("0,0,0");
+        Begin = Then(Seed);
+    }
+    auto* Loop = ScanLoop(Graph, AddSample(Graph, Begin, TEXT("ScanFrontier"), nullptr));
 
     auto* FrontierLength = Out(VectorArray(Graph, TEXT("Array_Length"), TEXT("ScanFrontier")));
     auto* MatchLength = Out(VectorArray(Graph, TEXT("Array_Length"), TEXT("ScanMatches")));
@@ -145,10 +187,17 @@ void RunTopology(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UClas
     auto* Stored = Store(Graph, Then(Next), TEXT("ScanCurrent"), Pin(Get, TEXT("Item")));
     auto* Point = AddPosition(Graph, Read(Graph, TEXT("ScanSeed")), Current);
     auto* Mine = When(Graph, Stored, SampleOre(Graph, Terrain, Point, Ore));
-    auto* Add = AddSample(Graph, Mine, TEXT("ScanMatches"), Point);
-    for (const auto* Offset : (StockOnly ? StockNeighborOffsets : NeighborOffsets))
+    if (StockOnly)
     {
-        Add = AddSample(Graph, Add, TEXT("ScanFrontier"), AddPosition(Graph, Current, nullptr, Offset));
+        ExpandFrontier(Graph, Mine, Point, Current);
+    }
+    else
+    {
+        auto* Add = AddSample(Graph, Mine, TEXT("ScanMatches"), Point);
+        for (const auto* Offset : NeighborOffsets)
+        {
+            Add = AddSample(Graph, Add, TEXT("ScanFrontier"), AddPosition(Graph, Current, nullptr, Offset));
+        }
     }
 
     auto* MatchCount = TextValue(Graph, MatchLength, TEXT("Conv_IntToString"), TEXT("InInt"));

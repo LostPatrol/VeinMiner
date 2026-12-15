@@ -31,6 +31,7 @@
 #include "Kismet/KismetArrayLibrary.h"
 #include "Kismet/KismetInputLibrary.h"
 #include "Kismet/KismetInternationalizationLibrary.h"
+#include "Kismet/BlueprintSetLibrary.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetMathLibrary.h"
 #include "Kismet/KismetStringLibrary.h"
@@ -553,6 +554,8 @@ void GenerateGameplay(bool StockOnly, bool Coop)
         const FString Path = GameplayMaskPath(OreName);
         Masks.Add({FString(TEXT("TM_")) + OreName, StockOnly ? nullptr : GenerateMask(*Path, OreName)});
     }
+    // The Crassus shell pays out gold but has its own terrain material.
+    if (StockOnly) Masks.Add({TEXT("TM_Gold_Melted"), nullptr});
     auto* BP = Create(GameplayPath, AActor::StaticClass());
     TopologyMembers(BP, StockOnly);
     ChainMembers(BP);
