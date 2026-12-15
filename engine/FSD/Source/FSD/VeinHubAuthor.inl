@@ -339,8 +339,8 @@ void RefreshVeinPage(UEdGraph* Graph, UEdGraphPin* Exec, UClass* CaveClass, UCla
     Parts->AllocateDefaultPins();
     Wire(Exec, Pin(Parts, TEXT("execute")));
     auto* Role = VeinBranch(Graph, Parts->GetThenPinGivenIndex(0), Host);
-    SetVeinLabel(Graph, Then(Role), TEXT("CapHint"), TEXT("1–1024 sample points per chain for all players."),
-        TEXT("每次连锁可采样 1–1024 个点，对全队生效。"));
+    SetVeinLabel(Graph, Then(Role), TEXT("CapHint"), TEXT("1–2048 sample points per chain for all players."),
+        TEXT("每次连锁可采样 1–2048 个点，对全队生效。"));
     SetVeinLabel(Graph, Pin(Role, TEXT("else")), TEXT("CapHint"), TEXT("Only the host can change the team limit."),
         TEXT("仅房主可修改。当前任务使用房主设置的上限。"));
     UEdGraphPin* Next = nullptr;

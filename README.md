@@ -28,7 +28,7 @@ With [Mod Hub](https://mod.io/g/drg/m/mod-hub) installed, press **H** in the Spa
 - **Activation key** defaults to the grave/tilde key. Click the binding and press the key you want. **Reset key** restores just this binding.
 - **Activation mode** defaults to **Hold**. Hold the key until your pickaxe breaks ore. In **Toggle** mode, tap once to arm chain mining and again to disarm it. Your fire and pickaxe controls stay unchanged.
 - **Crosshair indicator** shows **VEIN MINER** while armed. Choose **Hide** to turn off the label in both modes.
-- **Max chain cells** under **Host settings** defaults to 640 and accepts 1–1024 terrain sample points per chain. Use the arrows, drag the value or enter a number. Only the host can change the team limit.
+- **Max chain cells** under **Host settings** defaults to 1024 and accepts 1–2048 terrain sample points per chain. Use the arrows, drag the value or enter a number. Only the host can change the team limit.
 
 Select **Apply** to save changes, including resets, on this machine and use them in the current mission. **Restore defaults** resets all settings you can edit. Mod Hub is optional for gameplay.
 
@@ -40,10 +40,10 @@ With the game closed, add this section to `FSD/Saved/Config/WindowsNoEditor/Engi
 [/Game/VeinMiner/InitCave.InitCave_C]
 ActivationKey=Tilde
 ToggleActivation=false
-MaxChainCells=640
+MaxChainCells=1024
 ```
 
-Set `ActivationKey` to an Unreal key name such as `F7`. Set `ToggleActivation=true` to switch mining mode on and off with a tap. The host's `MaxChainCells` limits each chain to 1–1024 terrain sample points.
+Set `ActivationKey` to an Unreal key name such as `F7`. Set `ToggleActivation=true` to switch mining mode on and off with a tap. The host's `MaxChainCells` limits each chain to 1–2048 terrain sample points.
 
 ## Build
 

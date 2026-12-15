@@ -1,10 +1,10 @@
 // Generate a bounded, host-side Blueprint traversal of sampled same-material cells.
 
 // Keep the probe limited to the original fixture's sample scale and maximum work.
-constexpr TCHAR LastSample[] = TEXT("6144");
+constexpr TCHAR LastSample[] = TEXT("12288");
 constexpr TCHAR DefaultMemberLimit[] = TEXT("320");
-constexpr TCHAR StockMemberLimit[] = TEXT("640");
-constexpr TCHAR UpperMemberLimit[] = TEXT("1024");
+constexpr TCHAR StockMemberLimit[] = TEXT("1024");
+constexpr TCHAR UpperMemberLimit[] = TEXT("2048");
 constexpr TCHAR PointRayLength[] = TEXT("0.2");
 constexpr const TCHAR* NeighborOffsets[] = {
     TEXT("28,0,0"), TEXT("-28,0,0"), TEXT("0,28,0"),
