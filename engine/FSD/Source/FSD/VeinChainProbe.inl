@@ -76,6 +76,13 @@ void ConfirmBreak(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UCla
     bool StockOnly = false, bool Guest = false)
 {
     auto* Pending = When(Graph, Exec, Read(Graph, TEXT("AwaitingRemoval")));
+    if (StockOnly)
+    {
+        // Preserve the observed swing until the entire connected snapshot is ready.
+        auto* Complete = Call(Graph, Math::StaticClass(), TEXT("EqualEqual_IntInt"));
+        Wire(Read(Graph, TEXT("ScanOffset")), Pin(Complete, TEXT("A")));
+        Pending = When(Graph, Pending, Out(Complete));
+    }
     auto* Seed = Read(Graph, TEXT("ScanSeed"));
     auto* Ore = Read(Graph, TEXT("ScanOre"));
     auto* Check = Node<UK2Node_IfThenElse>(Graph);

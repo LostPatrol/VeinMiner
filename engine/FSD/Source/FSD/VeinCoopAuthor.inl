@@ -101,13 +101,17 @@ UEdGraphPin* HasCoopIntent(UEdGraph* Graph, UEdGraphPin* Label)
 // Apply the current host cap to a newly spawned or existing guest worker.
 UEdGraphPin* SetGuestChainLimit(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Worker, UClass* SeatClass)
 {
-    auto* Configure = Node<UK2Node_VariableSet>(Graph);
-    Configure->VariableReference.SetExternalMember(TEXT("MaxChainCells"), SeatClass);
-    Configure->AllocateDefaultPins();
-    Wire(Exec, Pin(Configure, TEXT("execute")));
-    Wire(CoopCast(Graph, Worker, SeatClass), Pin(Configure, TEXT("self")));
-    Wire(Read(Graph, TEXT("MaxChainCells")), Pin(Configure, TEXT("MaxChainCells")));
-    return Then(Configure);
+    for (const auto* Name : {TEXT("MaxChainCells"), TEXT("LargeVeins")})
+    {
+        auto* Configure = Node<UK2Node_VariableSet>(Graph);
+        Configure->VariableReference.SetExternalMember(FName(Name), SeatClass);
+        Configure->AllocateDefaultPins();
+        Wire(Exec, Pin(Configure, TEXT("execute")));
+        Wire(CoopCast(Graph, Worker, SeatClass), Pin(Configure, TEXT("self")));
+        Wire(Read(Graph, Name), Pin(Configure, Name));
+        Exec = Then(Configure);
+    }
+    return Exec;
 }
 
 // Advertise support and create local workers only for seats that actually request mining.

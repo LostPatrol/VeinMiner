@@ -15,7 +15,7 @@ Download a ZIP from [GitHub releases](https://github.com/LostPatrol/VeinMiner/re
 
 **The host must install the Pak. Guest installation is optional.** Guests with the same Pak can start chains. Guests using the original game can join, mine normally, and see the synchronized terrain.
 
-Crassus Detonator gold shells are supported in builds after 1.3.3. A large shell needs multiple chains. Each chain stops after 36 additional strikes or 4.5 seconds, whichever comes first.
+Vein Miner recognizes the gold left by a Crassus Detonator. By default each chain stops after 36 additional strikes or 4.5 seconds, whichever comes first. To mine more of a large connected vein or gold shell in one chain, the host can enable **Extra-large veins**.
 
 The host follows the connected vein with a short series of automatic pickaxe strikes. Once the main vein is mined, the chain can use up to two strikes to clear isolated patches of the same ore. Like ordinary mining, it can break nearby rock, clip neighboring ore, or leave small patches behind. Your Bosco stays on its current task.
 
@@ -30,7 +30,8 @@ With [Mod Hub](https://mod.io/g/drg/m/mod-hub) installed, press **H** in the Spa
 - **Activation key** defaults to the grave/tilde key. Click the binding and press the key you want. **Reset key** restores just this binding.
 - **Activation mode** defaults to **Hold**. Hold the key until your pickaxe breaks ore. In **Toggle** mode, tap once to arm chain mining and again to disarm it. Your fire and pickaxe controls stay unchanged.
 - **Crosshair indicator** shows **VEIN MINER** while armed. Choose **Hide** to turn off the label in both modes.
-- **Max chain cells** under **Host settings** defaults to 1024 and accepts 1–2048 terrain sample points per chain. Use the arrows, drag the value or enter a number. Only the host can change the team limit.
+- **Standard sample limit** under **Host settings** defaults to 1024 and accepts 1–2048 terrain sample points per chain. Use the arrows, drag the value or enter a number.
+- **Extra-large veins** is off by default. Turning it on overrides the standard limit for the whole team. Scans run across frames and each chain allows up to 16,384 sample points, 900 additional strikes and 150 seconds. This applies to every supported ore. Large chains can increase CPU load and leave fragments behind. To stop an extended chain, turn this setting off and select **Apply**.
 
 Select **Apply** to save changes, including resets, on this machine and use them in the current mission. **Restore defaults** resets all settings you can edit. Mod Hub is optional for gameplay.
 
@@ -43,9 +44,10 @@ With the game closed, add this section to `FSD/Saved/Config/WindowsNoEditor/Engi
 ActivationKey=Tilde
 ToggleActivation=false
 MaxChainCells=1024
+LargeVeins=false
 ```
 
-Set `ActivationKey` to an Unreal key name such as `F7`. Set `ToggleActivation=true` to switch mining mode on and off with a tap. The host's `MaxChainCells` limits each chain to 1–2048 terrain sample points.
+Set `ActivationKey` to an Unreal key name such as `F7`. Set `ToggleActivation=true` to switch mining mode on and off with a tap. The host can set `LargeVeins=true` to override `MaxChainCells` without losing the standard limit.
 
 ## Build
 

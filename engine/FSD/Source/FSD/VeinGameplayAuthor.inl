@@ -22,7 +22,8 @@ void InputMembers(UBlueprint* BP)
     for (auto& Member : BP->NewVariables)
     {
         if (Member.VarName == TEXT("ActivationKey") || Member.VarName == TEXT("ToggleActivation") ||
-            Member.VarName == TEXT("MaxChainCells") || Member.VarName == TEXT("AllowMatchedGuests"))
+            Member.VarName == TEXT("MaxChainCells") || Member.VarName == TEXT("LargeVeins") ||
+             Member.VarName == TEXT("AllowMatchedGuests"))
         {
             Member.PropertyFlags |= CPF_Config;
         }

@@ -5,6 +5,8 @@ constexpr TCHAR LastSample[] = TEXT("12288");
 constexpr TCHAR DefaultMemberLimit[] = TEXT("320");
 constexpr TCHAR StockMemberLimit[] = TEXT("1024");
 constexpr TCHAR UpperMemberLimit[] = TEXT("2048");
+constexpr TCHAR LargeMemberLimit[] = TEXT("16384");
+constexpr TCHAR ScanPageSize[] = TEXT("1024"); // Includes misses.
 constexpr TCHAR PointRayLength[] = TEXT("0.2");
 constexpr const TCHAR* NeighborOffsets[] = {
     TEXT("28,0,0"), TEXT("-28,0,0"), TEXT("0,28,0"),
@@ -39,6 +41,10 @@ void TopologyMembers(UBlueprint* BP, bool StockOnly = false)
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("ScanCurrent"), Vector));
     if (StockOnly)
     {
+        check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("LargeVeins"), Trigger));
+        check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("LargeScan"), Trigger));
+        check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("ScanOffset"), Count));
+        check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("ScanLimit"), Count));
         Vector.ContainerType = EPinContainerType::Set;
         check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("ScanVisited"), Vector));
     }
@@ -148,7 +154,23 @@ void RunTopology(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UClas
     Wire(Requested, Pin(Reset, TEXT("execute")));
     Pin(Reset, TEXT("ScanRequested"))->DefaultValue = TEXT("false");
     auto* Ore = Read(Graph, TEXT("ScanOre"));
-    auto* ClearFrontier = VectorArray(Graph, TEXT("Array_Clear"), TEXT("ScanFrontier"), When(Graph, Then(Reset), Valid(Graph, Ore)));
+    auto* Start = When(Graph, Then(Reset), Valid(Graph, Ore));
+    auto* Limit = Call(Graph, Math::StaticClass(), TEXT("Clamp"));
+    Wire(Read(Graph, TEXT("MaxChainCells")), Pin(Limit, TEXT("Value")));
+    Pin(Limit, TEXT("Min"))->DefaultValue = TEXT("1");
+    Pin(Limit, TEXT("Max"))->DefaultValue = UpperMemberLimit;
+    if (StockOnly)
+    {
+        // A new aim replaces any unfinished scan. Freeze the host policy for this snapshot.
+        Start = StoreLiteral(Graph, Start, TEXT("ScanOffset"), TEXT("0"));
+        Start = Store(Graph, Start, TEXT("LargeScan"), Read(Graph, TEXT("LargeVeins")));
+        auto* Cap = Call(Graph, Math::StaticClass(), TEXT("SelectInt"));
+        Pin(Cap, TEXT("A"))->DefaultValue = LargeMemberLimit;
+        Wire(Out(Limit), Pin(Cap, TEXT("B")));
+        Wire(Read(Graph, TEXT("LargeScan")), Pin(Cap, TEXT("bPickA")));
+        Start = Store(Graph, Start, TEXT("ScanLimit"), Out(Cap));
+    }
+    auto* ClearFrontier = VectorArray(Graph, TEXT("Array_Clear"), TEXT("ScanFrontier"), Start);
     auto* ClearMatches = VectorArray(Graph, TEXT("Array_Clear"), TEXT("ScanMatches"), Then(ClearFrontier));
     auto* Begin = Then(ClearMatches);
     if (StockOnly)
@@ -165,13 +187,45 @@ void RunTopology(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UClas
     auto* HasNext = Call(Graph, Math::StaticClass(), TEXT("Less_IntInt"));
     Wire(Pin(Loop, TEXT("Index")), Pin(HasNext, TEXT("A")));
     Wire(FrontierLength, Pin(HasNext, TEXT("B")));
-    auto* Limit = Call(Graph, Math::StaticClass(), TEXT("Clamp"));
-    Wire(Read(Graph, TEXT("MaxChainCells")), Pin(Limit, TEXT("Value")));
-    Pin(Limit, TEXT("Min"))->DefaultValue = TEXT("1");
-    Pin(Limit, TEXT("Max"))->DefaultValue = UpperMemberLimit;
     auto* BelowLimit = Call(Graph, Math::StaticClass(), TEXT("Less_IntInt"));
     Wire(MatchLength, Pin(BelowLimit, TEXT("A")));
-    Wire(Out(Limit), Pin(BelowLimit, TEXT("B")));
+    Wire(StockOnly ? Read(Graph, TEXT("ScanLimit")) : Out(Limit), Pin(BelowLimit, TEXT("B")));
+    if (StockOnly)
+    {
+        // Only the host traverses. Keep the queue alive if the first swing lands mid-scan.
+        auto* Offset = Read(Graph, TEXT("ScanOffset"));
+        auto* Partial = Call(Graph, Math::StaticClass(), TEXT("Greater_IntInt"));
+        Wire(Offset, Pin(Partial, TEXT("A")));
+        auto* Resume = When(Graph, Pin(Requested->GetOwningNode(), TEXT("else")), Out(Partial));
+        auto* Needed = Call(Graph, Math::StaticClass(), TEXT("BooleanOR"));
+        Wire(Read(Graph, TEXT("ArmedForBreak")), Pin(Needed, TEXT("A")));
+        Wire(Read(Graph, TEXT("AwaitingRemoval")), Pin(Needed, TEXT("B")));
+        auto* Active = When(Graph, Resume, Out(Needed));
+        StoreLiteral(Graph, Pin(Active->GetOwningNode(), TEXT("else")), TEXT("ScanOffset"), TEXT("0"));
+        Wire(Active, Pin(Loop, TEXT("Execute")));
+        Wire(Offset, Pin(Loop, TEXT("FirstIndex")));
+        auto* Size = Call(Graph, Math::StaticClass(), TEXT("SelectInt"));
+        Pin(Size, TEXT("A"))->DefaultValue = ScanPageSize;
+        Pin(Size, TEXT("B"))->DefaultValue = LastSample;
+        Wire(Read(Graph, TEXT("LargeScan")), Pin(Size, TEXT("bPickA")));
+        auto* Stop = Call(Graph, Math::StaticClass(), TEXT("Add_IntInt"));
+        Wire(Offset, Pin(Stop, TEXT("A")));
+        Wire(Out(Size), Pin(Stop, TEXT("B")));
+        auto* Last = Call(Graph, Math::StaticClass(), TEXT("Subtract_IntInt"));
+        Wire(Out(Stop), Pin(Last, TEXT("A")));
+        Pin(Last, TEXT("B"))->DefaultValue = TEXT("1");
+        Wire(Out(Last), Pin(Loop, TEXT("LastIndex")));
+        auto* Unvisited = Call(Graph, Math::StaticClass(), TEXT("Less_IntInt"));
+        Wire(Out(Stop), Pin(Unvisited, TEXT("A")));
+        Wire(FrontierLength, Pin(Unvisited, TEXT("B")));
+        auto* More = Call(Graph, Math::StaticClass(), TEXT("BooleanAND"));
+        Wire(Out(Unvisited), Pin(More, TEXT("A")));
+        Wire(Out(BelowLimit), Pin(More, TEXT("B")));
+        auto* NextPage = Call(Graph, Math::StaticClass(), TEXT("SelectInt"));
+        Wire(Out(Stop), Pin(NextPage, TEXT("A")));
+        Wire(Out(More), Pin(NextPage, TEXT("bPickA")));
+        Store(Graph, Pin(Loop, TEXT("Completed")), TEXT("ScanOffset"), Out(NextPage));
+    }
     auto* Continue = Call(Graph, Math::StaticClass(), TEXT("BooleanAND"));
     Wire(Out(HasNext), Pin(Continue, TEXT("A")));
     Wire(Out(BelowLimit), Pin(Continue, TEXT("B")));

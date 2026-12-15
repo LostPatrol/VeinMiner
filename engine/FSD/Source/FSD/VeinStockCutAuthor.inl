@@ -1,10 +1,12 @@
 // Author native follow-up strikes for the host and its per-player guest workers.
 // The first confirmed swing supplies the owner and direction. Never synthesize player input.
-constexpr TCHAR StrikeInterval[] = TEXT("0.065");
+constexpr TCHAR RetryDelay[] = TEXT("0.065");
 constexpr TCHAR StrikeReachSquared[] = TEXT("38025.0"); // 195 cm
 constexpr TCHAR StrikeStep[] = TEXT("96.0");
 constexpr TCHAR DensityGrid[] = TEXT("72.0"); // three sample spacings
 constexpr TCHAR StrikeLimit[] = TEXT("36");
+constexpr TCHAR LargeStrikeLimit[] = TEXT("900");
+constexpr TCHAR LargeChainLifetime[] = TEXT("150.0");
 constexpr TCHAR CleanupLimit[] = TEXT("2"); // Includes retries and counts against StrikeLimit.
 constexpr TCHAR ChainLifetime[] = TEXT("4.5");
 
@@ -22,12 +24,14 @@ void StockCutMembers(UBlueprint* BP)
     Count.PinCategory = K2::PC_Int;
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("DensityIndex"), Count));
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("CleanupStrikes"), Count));
+    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("RampCount"), Count));
     Count.ContainerType = EPinContainerType::Array;
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("DensityCounts"), Count));
     FEdGraphPinType Number;
     Number.PinCategory = K2::PC_Float;
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("StrikeScore"), Number));
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("StrikeDeadline"), Number));
+    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("ConfirmAt"), Number));
     FEdGraphPinType Flag;
     Flag.PinCategory = K2::PC_Boolean;
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("CheckStrike"), Flag));
@@ -47,8 +51,13 @@ UEdGraphPin* StartStrikes(UEdGraph* Graph, UEdGraphPin* Exec)
 {
     auto* End = Call(Graph, Math::StaticClass(), TEXT("Add_FloatFloat"));
     Wire(Out(Call(Graph, Game::StaticClass(), TEXT("GetTimeSeconds"))), Pin(End, TEXT("A")));
-    Pin(End, TEXT("B"))->DefaultValue = ChainLifetime;
+    auto* Duration = Call(Graph, Math::StaticClass(), TEXT("SelectFloat"));
+    Pin(Duration, TEXT("A"))->DefaultValue = LargeChainLifetime;
+    Pin(Duration, TEXT("B"))->DefaultValue = ChainLifetime;
+    Wire(Read(Graph, TEXT("LargeScan")), Pin(Duration, TEXT("bPickA")));
+    Wire(Out(Duration), Pin(End, TEXT("B")));
     auto* Start = Store(Graph, Exec, TEXT("StrikeDeadline"), Out(End));
+    Start = StoreLiteral(Graph, Start, TEXT("RampCount"), TEXT("0"));
     Start = StoreLiteral(Graph, Start, TEXT("CheckStrike"), TEXT("false"));
     Start = StoreLiteral(Graph, Start, TEXT("CleanupActive"), TEXT("false"));
     Start = StoreLiteral(Graph, Start, TEXT("CleanupStrikes"), TEXT("0"));
@@ -211,6 +220,43 @@ UEdGraphPin* SelectRemnant(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terr
     return When(Graph, Pin(Loop, TEXT("Completed")), Read(Graph, TEXT("CheckStrike")));
 }
 
+// Only dense, uninterrupted work ramps up. Restarts and cleanup use the slow gap.
+UEdGraphPin* ScheduleStrike(UEdGraph* Graph, UEdGraphPin* Choose, UEdGraphPin* Once,
+    UEdGraphPin* Edge, UEdGraphPin* Now)
+{
+    auto* Enough = Call(Graph, Math::StaticClass(), TEXT("GreaterEqual_IntInt"));
+    Wire(Out(VectorArray(Graph, TEXT("Array_Length"), TEXT("StrikePending"))), Pin(Enough, TEXT("A")));
+    Pin(Enough, TEXT("B"))->DefaultValue = TEXT("24");
+    auto* Dense = When(Graph, Choose, Out(Enough));
+    auto* Reset = StoreLiteral(Graph, Pin(Dense->GetOwningNode(), TEXT("else")), TEXT("RampCount"), TEXT("0"));
+    Wire(Once, Pin(Reset->GetOwningNode(), TEXT("execute")));
+    Wire(Edge, Pin(Reset->GetOwningNode(), TEXT("execute")));
+    auto* Count = Read(Graph, TEXT("RampCount"));
+    auto* Inc = Call(Graph, Math::StaticClass(), TEXT("Add_IntInt"));
+    Wire(Count, Pin(Inc, TEXT("A")));
+    Pin(Inc, TEXT("B"))->DefaultValue = TEXT("1");
+    auto* Advance = Store(Graph, Dense, TEXT("RampCount"), Out(Inc));
+
+    auto GapAfter = [Graph, Count](const TCHAR* Threshold, const TCHAR* Seconds, UEdGraphPin* Previous) {
+        auto* Past = Call(Graph, Math::StaticClass(), TEXT("Greater_IntInt"));
+        Wire(Count, Pin(Past, TEXT("A")));
+        Pin(Past, TEXT("B"))->DefaultValue = Threshold;
+        auto* Gap = Call(Graph, Math::StaticClass(), TEXT("SelectFloat"));
+        Wire(Out(Past), Pin(Gap, TEXT("bPickA")));
+        Pin(Gap, TEXT("A"))->DefaultValue = Seconds;
+        if (Previous) Wire(Previous, Pin(Gap, TEXT("B")));
+        else Pin(Gap, TEXT("B"))->DefaultValue = TEXT("0.049");
+        return Out(Gap);
+    };
+    auto* Normal = GapAfter(TEXT("5"), TEXT("0.033"), nullptr);
+    auto* Delay = Call(Graph, Math::StaticClass(), TEXT("Add_FloatFloat"));
+    Wire(Now, Pin(Delay, TEXT("A")));
+    Wire(GapAfter(TEXT("17"), TEXT("0.016"), Normal), Pin(Delay, TEXT("B")));
+    auto* Schedule = Store(Graph, Advance, TEXT("NextCarveAt"), Out(Delay));
+    Wire(Reset, Pin(Schedule->GetOwningNode(), TEXT("execute")));
+    return Schedule;
+}
+
 // The native dig owns both the replicated terrain operation and the miner's payout.
 void RunStrikes(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UEdGraphPin* Digger)
 {
@@ -220,7 +266,18 @@ void RunStrikes(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UEdGra
     Wire(Read(Graph, TEXT("StrikeDeadline")), Pin(TimeLeft, TEXT("B")));
     auto* Below = Call(Graph, Math::StaticClass(), TEXT("Less_IntInt"));
     Wire(Read(Graph, TEXT("ChainCursor")), Pin(Below, TEXT("A")));
-    Pin(Below, TEXT("B"))->DefaultValue = StrikeLimit;
+    auto* BudgetLimit = Call(Graph, Math::StaticClass(), TEXT("SelectInt"));
+    Pin(BudgetLimit, TEXT("A"))->DefaultValue = LargeStrikeLimit;
+    Pin(BudgetLimit, TEXT("B"))->DefaultValue = StrikeLimit;
+    Wire(Read(Graph, TEXT("LargeScan")), Pin(BudgetLimit, TEXT("bPickA")));
+    Wire(Out(BudgetLimit), Pin(Below, TEXT("B")));
+    // Hosts can stop an extended chain by switching the option off.
+    auto* Normal = Call(Graph, Math::StaticClass(), TEXT("Not_PreBool"));
+    Wire(Read(Graph, TEXT("LargeScan")), Pin(Normal, TEXT("A")));
+    auto* Enabled = Call(Graph, Math::StaticClass(), TEXT("BooleanOR"));
+    Wire(Out(Normal), Pin(Enabled, TEXT("A")));
+    Wire(Read(Graph, TEXT("LargeVeins")), Pin(Enabled, TEXT("B")));
+    Exec = RequireStrike(Graph, Exec, Out(Enabled));
     auto* Allowed = RequireStrike(Graph, RequireStrike(Graph, Exec, Out(TimeLeft)), Out(Below));
     auto* Same = Call(Graph, Math::StaticClass(), TEXT("EqualEqual_ObjectObject"));
     Wire(Digger, Pin(Same, TEXT("A")));
@@ -235,19 +292,24 @@ void RunStrikes(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UEdGra
     auto* Point = Read(Graph, TEXT("StrikeTarget"));
     auto* Check = When(Graph, Ready, Read(Graph, TEXT("CheckStrike")));
     auto* Retry = When(Graph, Check, SampleOre(Graph, Terrain, Point, Read(Graph, TEXT("ScanOre"))));
-    auto* Once = StoreLiteral(Graph, Retry, TEXT("CheckStrike"), TEXT("false"));
+    // A native carve can take several frames. Wait without spending a strike.
+    auto* Early = Call(Graph, Math::StaticClass(), TEXT("Less_FloatFloat"));
+    Wire(Now, Pin(Early, TEXT("A")));
+    Wire(Read(Graph, TEXT("ConfirmAt")), Pin(Early, TEXT("B")));
+    auto* Wait = When(Graph, Retry, Out(Early));
+    auto* Pause = Store(Graph, Wait, TEXT("NextCarveAt"), Read(Graph, TEXT("ConfirmAt")));
+    auto* Ramped = Call(Graph, Math::StaticClass(), TEXT("Greater_IntInt"));
+    Wire(Read(Graph, TEXT("RampCount")), Pin(Ramped, TEXT("A")));
+    Pin(Ramped, TEXT("B"))->DefaultValue = TEXT("5");
+    StoreLiteral(Graph, When(Graph, Pause, Out(Ramped)), TEXT("RampCount"), TEXT("5"));
+    auto* Once = StoreLiteral(Graph, Pin(Wait->GetOwningNode(), TEXT("else")), TEXT("CheckStrike"), TEXT("false"));
     auto* Cleared = StoreLiteral(Graph, Pin(Retry->GetOwningNode(), TEXT("else")), TEXT("CheckStrike"), TEXT("false"));
     auto* Cleanup = When(Graph, Pin(Check->GetOwningNode(), TEXT("else")), Read(Graph, TEXT("CleanupActive")));
     Wire(Cleared, Pin(Cleanup->GetOwningNode(), TEXT("execute")));
     auto* Choose = SelectStrike(Graph, Pin(Cleanup->GetOwningNode(), TEXT("else")), Terrain);
     auto* Edge = SelectRemnant(Graph, Cleanup, Terrain);
 
-    auto* Delay = Call(Graph, Math::StaticClass(), TEXT("Add_FloatFloat"));
-    Wire(Now, Pin(Delay, TEXT("A")));
-    Pin(Delay, TEXT("B"))->DefaultValue = StrikeInterval;
-    auto* Schedule = Store(Graph, Choose, TEXT("NextCarveAt"), Out(Delay));
-    Wire(Once, Pin(Schedule->GetOwningNode(), TEXT("execute")));
-    Wire(Edge, Pin(Schedule->GetOwningNode(), TEXT("execute")));
+    auto* Schedule = ScheduleStrike(Graph, Choose, Once, Edge, Now);
     auto* Finishing = When(Graph, Schedule, Read(Graph, TEXT("CleanupActive")));
     auto* Remaining = Call(Graph, Math::StaticClass(), TEXT("Less_IntInt"));
     Wire(Read(Graph, TEXT("CleanupStrikes")), Pin(Remaining, TEXT("A")));
@@ -270,7 +332,11 @@ void RunStrikes(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UEdGra
     Wire(Material(Graph, Terrain, Pin(Hit, TEXT("Material"))), Pin(Ore, TEXT("A")));
     Wire(Read(Graph, TEXT("ScanOre")), Pin(Ore, TEXT("B")));
     auto* Confirmed = RequireStrike(Graph, RequireStrike(Graph, Count, Out(Probe)), Out(Ore));
-    auto* Dig = Call(Graph, APickaxeItem::StaticClass(), TEXT("Server_DigBlock"), Confirmed, Pick);
+    auto* At = Call(Graph, Math::StaticClass(), TEXT("Add_FloatFloat"));
+    Wire(Now, Pin(At, TEXT("A")));
+    Pin(At, TEXT("B"))->DefaultValue = RetryDelay;
+    auto* Stamp = Store(Graph, Confirmed, TEXT("ConfirmAt"), Out(At));
+    auto* Dig = Call(Graph, APickaxeItem::StaticClass(), TEXT("Server_DigBlock"), Stamp, Pick);
     Wire(Point, Pin(Dig, TEXT("carvePos")));
     Wire(Read(Graph, TEXT("ChainDirection")), Pin(Dig, TEXT("carveDirection")));
     Wire(Pin(Hit, TEXT("Material")), Pin(Dig, TEXT("TerrainMaterial")));

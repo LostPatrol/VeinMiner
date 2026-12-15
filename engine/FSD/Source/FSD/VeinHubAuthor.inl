@@ -68,7 +68,7 @@ void BuildVeinSettingsForm(UWidgetBlueprint* BP)
     Scale->SetStretch(EStretch::ScaleToFit);
     auto* Box = Tree->ConstructWidget<USizeBox>();
     Box->SetWidthOverride(1080);
-    Box->SetHeightOverride(550);
+    Box->SetHeightOverride(594);
     auto* Fit = CastChecked<UScaleBoxSlot>(Scale->AddChild(Box));
     Fit->SetHorizontalAlignment(HAlign_Center);
     Fit->SetVerticalAlignment(VAlign_Center);
@@ -158,7 +158,7 @@ void BuildVeinSettingsForm(UWidgetBlueprint* BP)
     };
 
     // Slanted title plate and a pickaxe in a hexagon, built from stock Slate brushes.
-    Paint(0,0,1080,550,Dark);
+    Paint(0,0,1080,594,Dark);
     Paint(0,0,1080,48,Shade);
     Paint(0,0,1080,2,Amber);
     Paint(0,0,220,48,Amber);
@@ -227,11 +227,14 @@ void BuildVeinSettingsForm(UWidgetBlueprint* BP)
         for (int Sign : {-1,1})
             Paint(X+24,390+Sign*4,13,4,Amber,(More ? -45 : 45)*Sign);
     }
-    Label(TEXT("CapHint"),47,416,1008,34,15,Soft);
-    Paint(25,468,1030,1,Line);
-    Label(StatusLabel,47,488,540,40,15,Amber);
-    Button(TEXT("ResetAll"),TEXT("ResetText"),605,488,222,40,Field);
-    Button(ApplyControl,TEXT("ApplyLabel"),833,488,222,40,Amber);
+    Row(TEXT("LargeLabel"),416);
+    Option(TEXT("StandardControl"),TEXT("StandardText"),605,416);
+    Option(TEXT("LargeControl"),TEXT("LargeText"),833,416);
+    Label(TEXT("CapHint"),47,460,1008,34,15,Soft);
+    Paint(25,512,1030,1,Line);
+    Label(StatusLabel,47,532,540,40,15,Amber);
+    Button(TEXT("ResetAll"),TEXT("ResetText"),605,532,222,40,Field);
+    Button(ApplyControl,TEXT("ApplyLabel"),833,532,222,40,Amber);
 }
 
 // Use the game language for labels and for the key selector's capture prompt.
@@ -259,15 +262,15 @@ UEdGraphPin* SetVeinLabel(UEdGraph* Graph, UEdGraphPin* Exec, const TCHAR* Widge
 }
 
 // Both choices remain clickable, but exactly one is selected.
-UEdGraphPin* SetVeinPair(UEdGraph* Graph, UEdGraphPin* Exec, bool Badge, UEdGraphPin* Second)
+UEdGraphPin* SetVeinPair(UEdGraph* Graph, UEdGraphPin* Exec, const TCHAR* FirstId, const TCHAR* SecondId, UEdGraphPin* Second)
 {
     auto* First = Call(Graph, Math::StaticClass(), TEXT("Not_PreBool"));
     Wire(Second, Pin(First, TEXT("A")));
     auto* Left = Call(Graph, UCheckBox::StaticClass(), TEXT("SetIsChecked"), Exec,
-        Read(Graph, Badge ? TEXT("ShowBadge") : TEXT("HoldControl")));
+        Read(Graph, FirstId));
     Wire(Out(First), Pin(Left, TEXT("InIsChecked")));
     auto* Right = Call(Graph, UCheckBox::StaticClass(), TEXT("SetIsChecked"), Then(Left),
-        Read(Graph, Badge ? TEXT("HideBadge") : ToggleControl));
+        Read(Graph, SecondId));
     Wire(Second, Pin(Right, TEXT("InIsChecked")));
     return Then(Right);
 }
@@ -296,11 +299,12 @@ UEdGraphPin* SetVeinKey(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Key)
 }
 
 void ShowVeinSettings(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Key, UEdGraphPin* Mode,
-    UEdGraphPin* Cap, UEdGraphPin* Hidden)
+    UEdGraphPin* Cap, UEdGraphPin* Hidden, UEdGraphPin* Large)
 {
     Exec = SetVeinKey(Graph, Exec, Key);
-    Exec = SetVeinPair(Graph, Exec, false, Mode);
-    Exec = SetVeinPair(Graph, Exec, true, Hidden);
+    Exec = SetVeinPair(Graph, Exec, TEXT("HoldControl"), ToggleControl, Mode);
+    Exec = SetVeinPair(Graph, Exec, TEXT("ShowBadge"), TEXT("HideBadge"), Hidden);
+    Exec = SetVeinPair(Graph, Exec, TEXT("StandardControl"), TEXT("LargeControl"), Large);
     auto* SetCap = Call(Graph, USpinBox::StaticClass(), TEXT("SetValue"), Exec, Read(Graph, CapControl));
     Wire(Cap, Pin(SetCap, TEXT("NewValue")));
     Exec = SetVeinLabel(Graph, Then(SetCap), StatusLabel, TEXT(""), TEXT(""));
@@ -325,11 +329,14 @@ void RefreshVeinPage(UEdGraph* Graph, UEdGraphPin* Exec, UClass* CaveClass, UCla
     Exec = SetVeinLabel(Graph, Exec, TEXT("ShowText"), TEXT("Show"), TEXT("显示"));
     Exec = SetVeinLabel(Graph, Exec, TEXT("HideText"), TEXT("Hide"), TEXT("隐藏"));
     Exec = SetVeinLabel(Graph, Exec, TEXT("HostHeading"), TEXT("Host settings"), TEXT("房主设置"));
-    Exec = SetVeinLabel(Graph, Exec, TEXT("CapLabel"), TEXT("Max chain cells"), TEXT("单次连锁上限"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("CapLabel"), TEXT("Standard sample limit"), TEXT("普通模式采样上限"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("LargeLabel"), TEXT("Extra-large veins"), TEXT("超大矿脉"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("StandardText"), TEXT("Off"), TEXT("关闭"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("LargeText"), TEXT("On"), TEXT("开启"));
     Exec = SetVeinLabel(Graph, Exec, TEXT("ResetText"), TEXT("Restore defaults"), TEXT("恢复默认"));
     Exec = SetVeinLabel(Graph, Exec, TEXT("ApplyLabel"), TEXT("Apply"), TEXT("应用"));
     auto* Host = Out(Call(Graph, System::StaticClass(), TEXT("IsServer")));
-    for (const TCHAR* Id : {CapControl, TEXT("Less"), TEXT("More")})
+    for (const TCHAR* Id : {CapControl, TEXT("Less"), TEXT("More"), TEXT("StandardControl"), TEXT("LargeControl")})
     {
         auto* Enable = Call(Graph, UWidget::StaticClass(), TEXT("SetIsEnabled"), Exec, Read(Graph, Id));
         Wire(Host, Pin(Enable, TEXT("bInIsEnabled")));
@@ -339,8 +346,8 @@ void RefreshVeinPage(UEdGraph* Graph, UEdGraphPin* Exec, UClass* CaveClass, UCla
     Parts->AllocateDefaultPins();
     Wire(Exec, Pin(Parts, TEXT("execute")));
     auto* Role = VeinBranch(Graph, Parts->GetThenPinGivenIndex(0), Host);
-    SetVeinLabel(Graph, Then(Role), TEXT("CapHint"), TEXT("1–2048 sample points per chain for all players."),
-        TEXT("每次连锁可采样 1–2048 个点，对全队生效。"));
+    SetVeinLabel(Graph, Then(Role), TEXT("CapHint"), TEXT("Off uses 1–2048 samples. On allows 16,384 samples and up to 900 extra strikes in 150 s."),
+        TEXT("关闭时采样 1–2048 点。开启后全队每次最多采样 16384 点，150 秒内最多追加 900 镐。"));
     SetVeinLabel(Graph, Pin(Role, TEXT("else")), TEXT("CapHint"), TEXT("Only the host can change the team limit."),
         TEXT("仅房主可修改。当前任务使用房主设置的上限。"));
     UEdGraphPin* Next = nullptr;
@@ -348,14 +355,15 @@ void RefreshVeinPage(UEdGraph* Graph, UEdGraphPin* Exec, UClass* CaveClass, UCla
     auto* HasSave = VeinBranch(Graph, Next, Valid(Graph, Saved));
     ShowVeinSettings(Graph, Then(HasSave), Read(Graph, SettingsFields[0], SaveClass, Saved),
         Read(Graph, SettingsFields[1], SaveClass, Saved), Read(Graph, SettingsFields[2], SaveClass, Saved),
-        Read(Graph, SettingsFields[3], SaveClass, Saved));
+        Read(Graph, SettingsFields[3], SaveClass, Saved), Read(Graph, SettingsFields[4], SaveClass, Saved));
     auto* Defaults = Node<UK2Node_GetClassDefaults>(Graph);
     Defaults->AllocateDefaultPins();
     auto* ClassPin = Pin(Defaults, TEXT("Class"));
     ClassPin->DefaultObject = CaveClass;
     Defaults->PinDefaultValueChanged(ClassPin);
     ShowVeinSettings(Graph, Pin(HasSave, TEXT("else")), Pin(Defaults, SettingsFields[0]),
-        Pin(Defaults, SettingsFields[1]), Pin(Defaults, SettingsFields[2]), Pin(Defaults, SettingsFields[3]));
+        Pin(Defaults, SettingsFields[1]), Pin(Defaults, SettingsFields[2]), Pin(Defaults, SettingsFields[3]),
+        Pin(Defaults, SettingsFields[4]));
 }
 
 // Check a digital input key and keep the fire button available.
@@ -404,6 +412,8 @@ void ApplyVeinPage(UEdGraph* Graph, UEdGraphPin* Exec, UClass* CaveClass, UClass
     Write = WriteSetting(Graph, Write, SaveClass, Saved, SettingsFields[2], Out(Cap));
     auto* Hide = Out(Call(Graph, UCheckBox::StaticClass(), TEXT("IsChecked"), nullptr, Read(Graph, TEXT("HideBadge"))));
     Write = WriteSetting(Graph, Write, SaveClass, Saved, SettingsFields[3], Hide);
+    auto* Large = Out(Call(Graph, UCheckBox::StaticClass(), TEXT("IsChecked"), nullptr, Read(Graph, TEXT("LargeControl"))));
+    Write = WriteSetting(Graph, Write, SaveClass, Saved, SettingsFields[4], Large);
     auto* SaveToSlot = Call(Graph, Game::StaticClass(), TEXT("SaveGameToSlot"), Write);
     Pin(SaveToSlot, TEXT("SlotName"))->DefaultValue = VeinSettingsSlot;
     Wire(Saved, Pin(SaveToSlot, TEXT("SaveGameObject")));
@@ -460,8 +470,8 @@ UClass* GenerateVeinPage(UClass* CaveClass, UClass* SaveClass)
     ApplyVeinPage(Graph, Click(ApplyControl), CaveClass, SaveClass);
     Changed(SetVeinKey(Graph, Click(TEXT("ResetKey")), nullptr));
     auto* Reset = SetVeinKey(Graph, Click(TEXT("ResetAll")), nullptr);
-    Reset = SetVeinPair(Graph, Reset, false, Boolean(false));
-    Reset = SetVeinPair(Graph, Reset, true, Boolean(false));
+    Reset = SetVeinPair(Graph, Reset, TEXT("HoldControl"), ToggleControl, Boolean(false));
+    Reset = SetVeinPair(Graph, Reset, TEXT("ShowBadge"), TEXT("HideBadge"), Boolean(false));
     auto* Steps = Node<UK2Node_ExecutionSequence>(Graph);
     Steps->AllocateDefaultPins();
     Wire(Changed(Reset), Pin(Steps, TEXT("execute")));
@@ -470,17 +480,16 @@ UClass* GenerateVeinPage(UClass* CaveClass, UClass* SaveClass)
     auto* DefaultCap = Call(Graph, USpinBox::StaticClass(), TEXT("SetValue"),
         When(Graph, Steps->GetThenPinGivenIndex(1), Host), Read(Graph, CapControl));
     Pin(DefaultCap, TEXT("NewValue"))->DefaultValue = StockMemberLimit;
+    SetVeinPair(Graph, Then(DefaultCap), TEXT("StandardControl"), TEXT("LargeControl"), Boolean(false));
     for (bool Second : {false,true})
     {
-        for (bool Badge : {false,true})
-        {
-            auto* Id = Badge ? (Second ? TEXT("HideBadge") : TEXT("ShowBadge")) :
-                (Second ? ToggleControl : TEXT("HoldControl"));
-            auto* Choice = Bind(Id, UCheckBox::StaticClass(), TEXT("OnCheckStateChanged"));
-            auto* Value = Boolean(Second);
-            auto* Done = Changed(SetVeinPair(Graph, Choice, Badge, Value));
-            if (!Badge) ShowModeHint(Graph, Done, Value);
-        }
+        auto BindPair = [&](const TCHAR* Left, const TCHAR* Right) {
+            auto* Choice = Bind(Second ? Right : Left, UCheckBox::StaticClass(), TEXT("OnCheckStateChanged"));
+            return Changed(SetVeinPair(Graph, Choice, Left, Right, Boolean(Second)));
+        };
+        ShowModeHint(Graph, BindPair(TEXT("HoldControl"), ToggleControl), Boolean(Second));
+        BindPair(TEXT("ShowBadge"), TEXT("HideBadge"));
+        BindPair(TEXT("StandardControl"), TEXT("LargeControl"));
         auto* Delta = Call(Graph, Math::StaticClass(), TEXT("Add_FloatFloat"));
         Wire(Out(Call(Graph, USpinBox::StaticClass(), TEXT("GetValue"), nullptr, Read(Graph, CapControl))),
             Pin(Delta, TEXT("A")));
