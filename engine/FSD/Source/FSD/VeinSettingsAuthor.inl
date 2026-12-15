@@ -5,7 +5,7 @@ constexpr TCHAR VeinSettingsSlot[] = TEXT("VeinMinerSettings");
 constexpr TCHAR SettingsSavePath[] = TEXT("/Game/VeinMiner/SG_VeinMinerSettings");
 constexpr TCHAR ReloadSettingsEvent[] = TEXT("ReloadVeinSettings");
 // Reuse the runtime member names across the cave, save, and settings page.
-constexpr const TCHAR* SettingsFields[] = {TEXT("ActivationKey"), TEXT("ToggleActivation"), TEXT("MaxChainCells")};
+constexpr const TCHAR* SettingsFields[] = {TEXT("ActivationKey"), TEXT("ToggleActivation"), TEXT("MaxChainCells"), TEXT("HideModeBadge")};
 
 // Build a reflected member type for a generated Blueprint.
 FEdGraphPinType MemberType(FName Category, UObject* Type = nullptr)
@@ -48,13 +48,15 @@ UEdGraphPin* WriteSetting(UEdGraph* Graph, UEdGraphPin* Exec, UClass* SaveClass,
     return Then(Set);
 }
 
-// Cook the three user preferences as a stock USaveGame subclass.
+// Cook the user preferences as a stock USaveGame subclass.
 UClass* GenerateSettingsSave()
 {
     auto* BP = Create(SettingsSavePath, USaveGame::StaticClass());
     check(FBlueprintEditorUtils::AddMemberVariable(BP, SettingsFields[0], MemberType(K2::PC_Struct, TBaseStructure<FKey>::Get())));
     check(FBlueprintEditorUtils::AddMemberVariable(BP, SettingsFields[1], MemberType(K2::PC_Boolean)));
     check(FBlueprintEditorUtils::AddMemberVariable(BP, SettingsFields[2], MemberType(K2::PC_Int)));
+    // Older saves omit this opt-out flag, so their badge stays visible.
+    check(FBlueprintEditorUtils::AddMemberVariable(BP, SettingsFields[3], MemberType(K2::PC_Boolean)));
     for (auto& Field : BP->NewVariables) Field.PropertyFlags |= CPF_SaveGame;
     Save(BP);
     return BP->GeneratedClass;

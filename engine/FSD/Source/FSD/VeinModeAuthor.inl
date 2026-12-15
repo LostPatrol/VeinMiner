@@ -41,7 +41,12 @@ void ClearModeBadge(UEdGraph* Graph, UEdGraphPin* Exec)
 // Use the same resolved state as mining, including the time a hold key is down.
 void UpdateModeBadge(UEdGraph* Graph, UEdGraphPin* Exec, UClass* BadgeClass)
 {
-    auto* Mode = VeinBranch(Graph, Exec, Read(Graph, TEXT("ActivationLatched")));
+    auto* Visible = Call(Graph, Math::StaticClass(), TEXT("Not_PreBool"));
+    Wire(Read(Graph, TEXT("HideModeBadge")), Pin(Visible, TEXT("A")));
+    auto* Active = Call(Graph, Math::StaticClass(), TEXT("BooleanAND"));
+    Wire(Out(Visible), Pin(Active, TEXT("A")));
+    Wire(Read(Graph, TEXT("ActivationLatched")), Pin(Active, TEXT("B")));
+    auto* Mode = VeinBranch(Graph, Exec, Out(Active));
     ClearModeBadge(Graph, Pin(Mode, TEXT("else")));
     auto* Created = VeinBranch(Graph, Then(Mode), Valid(Graph, Read(Graph, TEXT("ModeBadge"))));
     auto* Local = Out(Call(Graph, Game::StaticClass(), TEXT("GetPlayerController")));

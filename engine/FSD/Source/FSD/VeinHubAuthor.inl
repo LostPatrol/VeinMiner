@@ -59,98 +59,151 @@ UTextBlock* VeinLabel(UWidgetTree* Tree, const TCHAR* Name, const TCHAR* Text, i
     return Label;
 }
 
-// Match the amber mode badge and keep secondary text legible on the dark panel.
-const FLinearColor HubAmber(1.f, 0.61f, 0.09f);
-const FLinearColor HubMuted(0.56f, 0.64f, 0.68f); // Hint text on graphite.
-// Align the right column across both groups and the action row.
-constexpr float HubFieldWidth = 156.f;
-
-// Pair a localized section heading with a rule that adapts to the available width.
-void AddSettingsHeading(UWidgetTree* Tree, UVerticalBox* Form, const TCHAR* Name, const TCHAR* Caption)
-{
-    auto* Row = Tree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-    auto* Title = VeinLabel(Tree, Name, Caption, 13);
-    Title->SetColorAndOpacity(FSlateColor(HubAmber));
-    Row->AddChildToHorizontalBox(Title)->SetPadding(FMargin(0, 0, 12, 0));
-    auto* Rule = Tree->ConstructWidget<UBorder>(UBorder::StaticClass());
-    Rule->SetPadding(FMargin(0, 1));
-    Rule->SetBrushColor(FLinearColor(0.12f, 0.16f, 0.18f));
-    auto* Slot = Row->AddChildToHorizontalBox(Rule);
-    Slot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-    Slot->SetVerticalAlignment(VAlign_Center);
-    Form->AddChildToVerticalBox(Row)->SetPadding(FMargin(0, 8, 0, 5));
-}
-
-// Leave the label column flexible so hints wrap without pushing controls out of view.
-void AddSettingsRow(UWidgetTree* Tree, UVerticalBox* Form, const TCHAR* Name, const TCHAR* Caption,
-    UWidget* Control, UTextBlock* Hint = nullptr)
-{
-    auto* Row = Tree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-    auto* Text = Tree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-    auto* Label = VeinLabel(Tree, Name, Caption, 15);
-    Label->SetAutoWrapText(true);
-    Text->AddChildToVerticalBox(Label);
-    if (Hint)
-    {
-        Hint->SetColorAndOpacity(FSlateColor(HubMuted));
-        Hint->SetAutoWrapText(true);
-        Text->AddChildToVerticalBox(Hint)->SetPadding(FMargin(0, 3, 0, 0));
-    }
-    auto* Left = Row->AddChildToHorizontalBox(Text);
-    Left->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-    Left->SetVerticalAlignment(VAlign_Center);
-    Left->SetPadding(FMargin(0, 0, 14, 0));
-    auto* Field = Tree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-    Field->SetWidthOverride(HubFieldWidth);
-    Field->SetMinDesiredHeight(36.f);
-    Field->AddChild(Control);
-    Row->AddChildToHorizontalBox(Field)->SetVerticalAlignment(VAlign_Center);
-    Form->AddChildToVerticalBox(Row)->SetPadding(FMargin(0, 7));
-}
-
-// Author native UMG controls so keyboard and pointer input use Slate focus.
+// Match the Damage Recap Hub canvas and scale the entire page uniformly.
 void BuildVeinSettingsForm(UWidgetBlueprint* BP)
 {
     auto* Tree = BP->WidgetTree;
-    auto* Scroll = Tree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("SettingsScroll"));
-    auto* Panel = Tree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("SettingsPanel"));
-    auto* Form = Tree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("SettingsForm"));
-    Tree->RootWidget = Scroll;
-    Scroll->AddChild(Panel);
-    Panel->SetPadding(FMargin(24, 12, 24, 22));
-    Panel->SetBrushColor(FLinearColor(0.016f, 0.026f, 0.035f, 0.96f));
-    Panel->AddChild(Form);
+    auto* Scale = Tree->ConstructWidget<UScaleBox>();
+    Tree->RootWidget = Scale;
+    Scale->SetStretch(EStretch::ScaleToFit);
+    auto* Box = Tree->ConstructWidget<USizeBox>();
+    Box->SetWidthOverride(1080);
+    Box->SetHeightOverride(550);
+    auto* Fit = CastChecked<UScaleBoxSlot>(Scale->AddChild(Box));
+    Fit->SetHorizontalAlignment(HAlign_Center);
+    Fit->SetVerticalAlignment(VAlign_Center);
+    auto* Page = Tree->ConstructWidget<UCanvasPanel>();
+    Box->SetContent(Page);
 
-    AddSettingsHeading(Tree, Form, TEXT("ControlsHeading"), TEXT("CONTROLS"));
+    const auto Color = [](int R, int G, int B) { return FLinearColor::FromSRGBColor(FColor(R, G, B)); };
+    const auto Dark = Color(25,24,23), Shade = Color(41,39,35), Field = Color(62,58,49);
+    const auto Amber = Color(255,198,71), Ink = Color(255,249,235), Soft = Color(205,201,191);
+    const auto Selected = Color(177,125,30), Hover = Color(94,81,53), Line = Color(73,67,54);
+    auto Place = [&](UWidget* Widget, float X, float Y, float W, float H) {
+        auto* Slot = Page->AddChildToCanvas(Widget);
+        Slot->SetPosition({X,Y});
+        Slot->SetSize({W,H});
+        Slot->SetAlignment({0,0});
+    };
+    auto Paint = [&](float X, float Y, float W, float H, FLinearColor Tint, float Angle = 0.f) {
+        auto* Tile = Tree->ConstructWidget<UBorder>();
+        Tile->SetBrush(FSlateColorBrush(Tint));
+        Tile->SetVisibility(ESlateVisibility::HitTestInvisible);
+        Tile->SetRenderTransformAngle(Angle);
+        Place(Tile, X,Y,W,H);
+        return Tile;
+    };
+    auto Label = [&](const TCHAR* Id, int X, int Y, int W, int H, int Size, FLinearColor Tint) {
+        auto* Text = VeinLabel(Tree, Id, TEXT(""), Size);
+        if (Size < 21)
+        {
+            auto Font = Text->Font;
+            Font.TypefaceFontName = TEXT("Regular");
+            Text->SetFont(Font);
+        }
+        Text->SetColorAndOpacity(FSlateColor(Tint));
+        Text->SetVisibility(ESlateVisibility::HitTestInvisible);
+        Text->SetJustification(ETextJustify::Left);
+        auto* Wrap = Tree->ConstructWidget<UBorder>();
+        Wrap->SetBrush(FSlateNoResource());
+        Wrap->SetPadding(FMargin(0));
+        Wrap->SetVerticalAlignment(VAlign_Center);
+        Wrap->SetContent(Text);
+        Wrap->SetVisibility(ESlateVisibility::HitTestInvisible);
+        Place(Wrap, X,Y,W,H);
+    };
+    auto Button = [&](const TCHAR* Id, const TCHAR* Caption, int X, int Y, int W, int H, FLinearColor Base) {
+        auto* Control = Tree->ConstructWidget<UButton>(UButton::StaticClass(), Id);
+        Control->bIsVariable = true;
+        Control->WidgetStyle.SetNormal(FSlateColorBrush(Base))
+            .SetHovered(FSlateColorBrush(Base == Amber ? Color(255,217,117) : Hover))
+            .SetPressed(FSlateColorBrush(Selected));
+        if (Caption)
+        {
+            auto* Text = VeinLabel(Tree, Caption, TEXT(""), 16);
+            Text->SetColorAndOpacity(FSlateColor(Base == Amber ? Dark : Amber));
+            Control->SetContent(Text);
+        }
+        Place(Control, X,Y,W,H);
+    };
+    auto Section = [&](const TCHAR* Id, int Y, int End) {
+        Paint(25,Y+7,6,22,Amber);
+        Label(Id,44,Y,300,36,17,Amber);
+        Paint(350,Y+18,End-350,1,Line);
+    };
+    auto Row = [&](const TCHAR* Id, int Y) {
+        Paint(25,Y,580,40,Shade);
+        Label(Id,47,Y,540,40,16,Ink);
+    };
+    auto Option = [&](const TCHAR* Id, const TCHAR* Caption, int X, int Y) {
+        auto* Choice = Tree->ConstructWidget<UCheckBox>(UCheckBox::StaticClass(), Id);
+        Choice->bIsVariable = true;
+        Choice->WidgetStyle.SetCheckBoxType(ESlateCheckBoxType::ToggleButton)
+            .SetPadding(FMargin(0)).SetBorderBackgroundColor(FSlateColor(FLinearColor::White))
+            .SetUncheckedImage(FSlateColorBrush(Field)).SetUncheckedHoveredImage(FSlateColorBrush(Hover))
+            .SetUncheckedPressedImage(FSlateColorBrush(Selected)).SetCheckedImage(FSlateColorBrush(Selected))
+            .SetCheckedHoveredImage(FSlateColorBrush(Color(200,146,39))).SetCheckedPressedImage(FSlateColorBrush(Selected));
+        auto* Text = VeinLabel(Tree, Caption, TEXT(""), 16);
+        Text->SetJustification(ETextJustify::Center);
+        Text->SetColorAndOpacity(FSlateColor(Ink));
+        Choice->HorizontalAlignment = HAlign_Fill;
+        auto* Center = Tree->ConstructWidget<UBorder>();
+        Center->SetBrush(FSlateNoResource());
+        Center->SetPadding(FMargin(0));
+        Center->SetVerticalAlignment(VAlign_Center);
+        Center->SetContent(Text);
+        Center->SetVisibility(ESlateVisibility::HitTestInvisible);
+        Choice->SetContent(Center);
+        Place(Choice,X,Y,222,40);
+    };
+
+    // Slanted title plate and a pickaxe in a hexagon, built from stock Slate brushes.
+    Paint(0,0,1080,550,Dark);
+    Paint(0,0,1080,48,Shade);
+    Paint(0,0,1080,2,Amber);
+    Paint(0,0,220,48,Amber);
+    Paint(175,0,110,48,Amber)->SetRenderShear({-28,0});
+    Paint(292,0,9,48,Amber)->SetRenderShear({-28,0});
+    Paint(306,0,6,48,Selected)->SetRenderShear({-28,0});
+    for (int Angle : {0,60,120}) Paint(26,7,20,34,Dark,Angle);
+    Paint(34,15,4,21,Amber,42);
+    Paint(28,14,13,3,Amber,12);
+    Paint(38,19,12,3,Amber,60);
+    Label(TEXT("PageTitle"),69,0,195,48,21,Dark);
+
+    Section(TEXT("ControlsHeading"),59,854);
+    Button(TEXT("ResetKey"),TEXT("ResetKeyText"),870,61,185,32,Shade);
+    // Return arrow on the key reset action.
+    for (int Degrees = -126; Degrees <= 126; Degrees += 18)
+    {
+        float Radians = FMath::DegreesToRadians(float(Degrees));
+        Paint(891 + 8*FMath::Cos(Radians), 75.5f + 8*FMath::Sin(Radians), 3, 4, Amber, Degrees);
+    }
+    Paint(884,66,2.5f,8,Amber);
+    Paint(884,71.5f,8,2.5f,Amber);
+    Row(TEXT("KeyLabel"),101);
     auto* Key = Tree->ConstructWidget<UInputKeySelector>(UInputKeySelector::StaticClass(), KeyControl);
     Key->bIsVariable = true;
     Key->SetAllowModifierKeys(false);
     Key->SetAllowGamepadKeys(true);
     Key->SetEscapeKeys({EKeys::Escape});
-    Key->TextStyle.Font.Size = 14;
-    Key->TextStyle.ColorAndOpacity = FSlateColor(FLinearColor::White);
-    // Flat brushes use only Slate's built-in white texture on every client.
-    const FSlateColorBrush Field(FLinearColor(0.064f, 0.094f, 0.12f));
-    const FSlateColorBrush Hover(FLinearColor(0.12f, 0.18f, 0.22f));
-    Key->WidgetStyle.SetNormal(Field).SetHovered(Hover).SetPressed(Hover);
-    AddSettingsRow(Tree, Form, TEXT("KeyLabel"), TEXT("Activation key"), Key);
+    Key->TextStyle.Font.Size = 16;
+    Key->TextStyle.ColorAndOpacity = FSlateColor(Amber);
+    Key->WidgetStyle.SetNormal(FSlateColorBrush(Field)).SetHovered(FSlateColorBrush(Hover))
+        .SetPressed(FSlateColorBrush(Selected));
+    Place(Key,605,101,450,40);
+    Row(TEXT("ToggleLabel"),145);
+    Option(TEXT("HoldControl"),TEXT("HoldText"),605,145);
+    Option(ToggleControl,TEXT("ToggleText"),833,145);
+    Label(TEXT("ToggleHint"),47,188,1008,34,15,Soft);
 
-    auto* Toggle = Tree->ConstructWidget<UCheckBox>(UCheckBox::StaticClass(), ToggleControl);
-    Toggle->bIsVariable = true;
-    // Show the state in text, independent of the platform's checkbox texture.
-    const FSlateColorBrush Active(FLinearColor(0.22f, 0.13f, 0.028f));
-    const FSlateColorBrush ActiveHover(FLinearColor(0.32f, 0.18f, 0.034f));
-    Toggle->WidgetStyle.SetCheckBoxType(ESlateCheckBoxType::ToggleButton)
-        .SetPadding(FMargin(0, 7)).SetBorderBackgroundColor(FSlateColor(FLinearColor::White))
-        .SetUncheckedImage(Field).SetUncheckedHoveredImage(Hover).SetUncheckedPressedImage(Active)
-        .SetCheckedImage(Active).SetCheckedHoveredImage(ActiveHover).SetCheckedPressedImage(Field);
-    auto* State = VeinLabel(Tree, TEXT("ToggleState"), TEXT("Off"), 14);
-    State->SetJustification(ETextJustify::Center);
-    Toggle->AddChild(State);
-    auto* Hint = VeinLabel(Tree, TEXT("ToggleHint"), TEXT("Hold or toggle, then use your pickaxe key."), 12);
-    AddSettingsRow(Tree, Form, TEXT("ToggleLabel"), TEXT("Toggle mode"), Toggle, Hint);
+    Section(TEXT("DisplayHeading"),230,1055);
+    Row(TEXT("BadgeLabel"),272);
+    Option(TEXT("ShowBadge"),TEXT("ShowText"),605,272);
+    Option(TEXT("HideBadge"),TEXT("HideText"),833,272);
 
-    AddSettingsHeading(Tree, Form, TEXT("HostHeading"), TEXT("HOST SETTINGS"));
+    Section(TEXT("HostHeading"),330,1055);
+    Row(TEXT("CapLabel"),372);
     auto* Cap = Tree->ConstructWidget<USpinBox>(USpinBox::StaticClass(), CapControl);
     Cap->bIsVariable = true;
     Cap->SetMinValue(1.f);
@@ -161,35 +214,24 @@ void BuildVeinSettingsForm(UWidgetBlueprint* BP)
     Cap->SetMinFractionalDigits(0);
     Cap->SetMaxFractionalDigits(0);
     Cap->SetAlwaysUsesDeltaSnap(true);
-    Cap->Font.Size = 14;
+    Cap->Font.Size = 16;
     Cap->Justification = ETextJustify::Center;
-    Cap->SetForegroundColor(FSlateColor(FLinearColor::White));
-    Cap->WidgetStyle.SetBackgroundBrush(Field).SetHoveredBackgroundBrush(Hover)
-        .SetInactiveFillBrush(Active).SetActiveFillBrush(ActiveHover).SetArrowsImage(FSlateNoResource());
-    auto* Limit = VeinLabel(Tree, TEXT("CapHint"), TEXT("1–1024 sample points per chain for all players."), 12);
-    AddSettingsRow(Tree, Form, TEXT("CapLabel"), TEXT("Max chain cells"), Cap, Limit);
-
-    auto* Apply = Tree->ConstructWidget<UButton>(UButton::StaticClass(), ApplyControl);
-    Apply->bIsVariable = true;
-    Apply->WidgetStyle.SetNormal(FSlateColorBrush(HubAmber))
-        .SetHovered(FSlateColorBrush(FLinearColor(1.f, 0.77f, 0.25f)))
-        .SetPressed(FSlateColorBrush(FLinearColor(0.82f, 0.39f, 0.04f)));
-    auto* Action = VeinLabel(Tree, TEXT("ApplyLabel"), TEXT("Apply"), 15);
-    Action->SetColorAndOpacity(FSlateColor(FLinearColor(0.018f, 0.023f, 0.025f)));
-    Apply->AddChild(Action);
-    auto* Button = Tree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-    Button->SetWidthOverride(HubFieldWidth);
-    Button->SetHeightOverride(38.f);
-    Button->AddChild(Apply);
-    auto* Footer = Tree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-    auto* Status = VeinLabel(Tree, StatusLabel, TEXT(""), 13);
-    Status->SetAutoWrapText(true);
-    auto* Feedback = Footer->AddChildToHorizontalBox(Status);
-    Feedback->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-    Feedback->SetPadding(FMargin(0, 0, 12, 0));
-    Feedback->SetVerticalAlignment(VAlign_Center);
-    Footer->AddChildToHorizontalBox(Button)->SetVerticalAlignment(VAlign_Center);
-    Form->AddChildToVerticalBox(Footer)->SetPadding(FMargin(0, 15, 0, 0));
+    Cap->SetForegroundColor(FSlateColor(Ink));
+    Cap->WidgetStyle.SetBackgroundBrush(FSlateColorBrush(Field)).SetHoveredBackgroundBrush(FSlateColorBrush(Hover))
+        .SetInactiveFillBrush(FSlateColorBrush(Field)).SetActiveFillBrush(FSlateColorBrush(Hover)).SetArrowsImage(FSlateNoResource());
+    Place(Cap,665,372,330,40);
+    for (bool More : {false,true})
+    {
+        int X = More ? 995 : 605;
+        Button(More ? TEXT("More") : TEXT("Less"),nullptr,X,372,60,40,Field);
+        for (int Sign : {-1,1})
+            Paint(X+24,390+Sign*4,13,4,Amber,(More ? -45 : 45)*Sign);
+    }
+    Label(TEXT("CapHint"),47,416,1008,34,15,Soft);
+    Paint(25,468,1030,1,Line);
+    Label(StatusLabel,47,488,540,40,15,Amber);
+    Button(TEXT("ResetAll"),TEXT("ResetText"),605,488,222,40,Field);
+    Button(ApplyControl,TEXT("ApplyLabel"),833,488,222,40,Amber);
 }
 
 // Use the game language for labels and for the key selector's capture prompt.
@@ -216,28 +258,53 @@ UEdGraphPin* SetVeinLabel(UEdGraph* Graph, UEdGraphPin* Exec, const TCHAR* Widge
     return Then(Set);
 }
 
-// Programmatic restores do not fire OnCheckStateChanged, so refresh both paths.
-void ShowToggleState(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Checked)
+// Both choices remain clickable, but exactly one is selected.
+UEdGraphPin* SetVeinPair(UEdGraph* Graph, UEdGraphPin* Exec, bool Badge, UEdGraphPin* Second)
 {
-    auto* State = VeinBranch(Graph, Exec, Checked);
-    SetVeinLabel(Graph, Then(State), TEXT("ToggleState"), TEXT("On"), TEXT("开"));
-    SetVeinLabel(Graph, Pin(State, TEXT("else")), TEXT("ToggleState"), TEXT("Off"), TEXT("关"));
+    auto* First = Call(Graph, Math::StaticClass(), TEXT("Not_PreBool"));
+    Wire(Second, Pin(First, TEXT("A")));
+    auto* Left = Call(Graph, UCheckBox::StaticClass(), TEXT("SetIsChecked"), Exec,
+        Read(Graph, Badge ? TEXT("ShowBadge") : TEXT("HoldControl")));
+    Wire(Out(First), Pin(Left, TEXT("InIsChecked")));
+    auto* Right = Call(Graph, UCheckBox::StaticClass(), TEXT("SetIsChecked"), Then(Left),
+        Read(Graph, Badge ? TEXT("HideBadge") : ToggleControl));
+    Wire(Second, Pin(Right, TEXT("InIsChecked")));
+    return Then(Right);
 }
 
-// Convert the one selected key to the Slate widget's chord format.
-void ShowVeinSettings(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Key, UEdGraphPin* Mode, UEdGraphPin* Cap)
+void ShowModeHint(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Toggle)
+{
+    auto* State = VeinBranch(Graph, Exec, Toggle);
+    SetVeinLabel(Graph, Then(State), TEXT("ToggleHint"),
+        TEXT("Tap to arm, then break ore with your pickaxe. Tap again to disarm."),
+        TEXT("轻按激活键开启连锁，用矿镐敲碎矿石。再次轻按关闭。"));
+    SetVeinLabel(Graph, Pin(State, TEXT("else")), TEXT("ToggleHint"),
+        TEXT("Hold the activation key until your pickaxe breaks the ore."),
+        TEXT("按住激活键，用矿镐敲碎矿石后再松开。"));
+}
+
+UEdGraphPin* SetVeinKey(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Key)
 {
     auto* Chord = Node<UK2Node_MakeStruct>(Graph);
     Chord->StructType = FInputChord::StaticStruct();
     Chord->AllocateDefaultPins();
-    Wire(Key, Pin(Chord, TEXT("Key")));
+    if (Key) Wire(Key, Pin(Chord, TEXT("Key")));
+    else Pin(Chord, TEXT("Key"))->DefaultValue = TEXT("Tilde");
     auto* SetKey = Call(Graph, UInputKeySelector::StaticClass(), TEXT("SetSelectedKey"), Exec, Read(Graph, KeyControl));
     Wire(Pin(Chord, TEXT("InputChord")), Pin(SetKey, TEXT("InSelectedKey")));
-    auto* SetMode = Call(Graph, UCheckBox::StaticClass(), TEXT("SetIsChecked"), Then(SetKey), Read(Graph, ToggleControl));
-    Wire(Mode, Pin(SetMode, TEXT("InIsChecked")));
-    auto* SetCap = Call(Graph, USpinBox::StaticClass(), TEXT("SetValue"), Then(SetMode), Read(Graph, CapControl));
+    return Then(SetKey);
+}
+
+void ShowVeinSettings(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Key, UEdGraphPin* Mode,
+    UEdGraphPin* Cap, UEdGraphPin* Hidden)
+{
+    Exec = SetVeinKey(Graph, Exec, Key);
+    Exec = SetVeinPair(Graph, Exec, false, Mode);
+    Exec = SetVeinPair(Graph, Exec, true, Hidden);
+    auto* SetCap = Call(Graph, USpinBox::StaticClass(), TEXT("SetValue"), Exec, Read(Graph, CapControl));
     Wire(Cap, Pin(SetCap, TEXT("NewValue")));
-    ShowToggleState(Graph, Then(SetCap), Mode);
+    Exec = SetVeinLabel(Graph, Then(SetCap), StatusLabel, TEXT(""), TEXT(""));
+    ShowModeHint(Graph, Exec, Mode);
 }
 
 // Load saved values or display the current class defaults, including legacy Engine.ini.
@@ -245,32 +312,50 @@ void RefreshVeinPage(UEdGraph* Graph, UEdGraphPin* Exec, UClass* CaveClass, UCla
 {
     auto* Prompt = Call(Graph, UInputKeySelector::StaticClass(), TEXT("SetKeySelectionText"), Exec, Read(Graph, KeyControl));
     Wire(VeinLocalizedText(Graph, TEXT("Press a key"), TEXT("请按键")), Pin(Prompt, TEXT("InKeySelectionText")));
-    Exec = SetVeinLabel(Graph, Then(Prompt), TEXT("ControlsHeading"), TEXT("CONTROLS"), TEXT("个人操作"));
-    Exec = SetVeinLabel(Graph, Exec, TEXT("KeyLabel"), TEXT("Activation key"), TEXT("激活键"));
-    Exec = SetVeinLabel(Graph, Exec, TEXT("ToggleLabel"), TEXT("Toggle mode"), TEXT("切换模式"));
-    Exec = SetVeinLabel(Graph, Exec, TEXT("ToggleHint"), TEXT("Hold or toggle, then use your pickaxe key."),
-        TEXT("按住或轻按切换后，用原挖矿键采矿。"));
-    Exec = SetVeinLabel(Graph, Exec, TEXT("HostHeading"), TEXT("HOST SETTINGS"), TEXT("房主设置"));
+    Exec = Then(Prompt);
+    Exec = SetVeinLabel(Graph, Exec, TEXT("PageTitle"), TEXT("Vein Miner"), TEXT("连锁采矿"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("ControlsHeading"), TEXT("Controls"), TEXT("个人操作"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("ResetKeyText"), TEXT("Reset key"), TEXT("重置按键"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("KeyLabel"), TEXT("Activation key"), TEXT("激活按键"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("ToggleLabel"), TEXT("Activation mode"), TEXT("激活方式"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("HoldText"), TEXT("Hold"), TEXT("按住"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("ToggleText"), TEXT("Toggle"), TEXT("切换"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("DisplayHeading"), TEXT("Display"), TEXT("界面显示"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("BadgeLabel"), TEXT("Crosshair indicator"), TEXT("准星激活提示"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("ShowText"), TEXT("Show"), TEXT("显示"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("HideText"), TEXT("Hide"), TEXT("隐藏"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("HostHeading"), TEXT("Host settings"), TEXT("房主设置"));
     Exec = SetVeinLabel(Graph, Exec, TEXT("CapLabel"), TEXT("Max chain cells"), TEXT("单次连锁上限"));
-    Exec = SetVeinLabel(Graph, Exec, TEXT("CapHint"), TEXT("1–1024 sample points per chain for all players."),
-        TEXT("每次连锁可采样 1–1024 个点，对全队生效。"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("ResetText"), TEXT("Restore defaults"), TEXT("恢复默认"));
     Exec = SetVeinLabel(Graph, Exec, TEXT("ApplyLabel"), TEXT("Apply"), TEXT("应用"));
-    Exec = SetVeinLabel(Graph, Exec, StatusLabel, TEXT(""), TEXT(""));
     auto* Host = Out(Call(Graph, System::StaticClass(), TEXT("IsServer")));
-    auto* Enable = Call(Graph, UWidget::StaticClass(), TEXT("SetIsEnabled"), Exec, Read(Graph, CapControl));
-    Wire(Host, Pin(Enable, TEXT("bInIsEnabled")));
+    for (const TCHAR* Id : {CapControl, TEXT("Less"), TEXT("More")})
+    {
+        auto* Enable = Call(Graph, UWidget::StaticClass(), TEXT("SetIsEnabled"), Exec, Read(Graph, Id));
+        Wire(Host, Pin(Enable, TEXT("bInIsEnabled")));
+        Exec = Then(Enable);
+    }
+    auto* Parts = Node<UK2Node_ExecutionSequence>(Graph);
+    Parts->AllocateDefaultPins();
+    Wire(Exec, Pin(Parts, TEXT("execute")));
+    auto* Role = VeinBranch(Graph, Parts->GetThenPinGivenIndex(0), Host);
+    SetVeinLabel(Graph, Then(Role), TEXT("CapHint"), TEXT("1–1024 sample points per chain for all players."),
+        TEXT("每次连锁可采样 1–1024 个点，对全队生效。"));
+    SetVeinLabel(Graph, Pin(Role, TEXT("else")), TEXT("CapHint"), TEXT("Only the host can change the team limit."),
+        TEXT("仅房主可修改。当前任务使用房主设置的上限。"));
     UEdGraphPin* Next = nullptr;
-    auto* Saved = LoadVeinSettings(Graph, Then(Enable), SaveClass, Next);
+    auto* Saved = LoadVeinSettings(Graph, Parts->GetThenPinGivenIndex(1), SaveClass, Next);
     auto* HasSave = VeinBranch(Graph, Next, Valid(Graph, Saved));
     ShowVeinSettings(Graph, Then(HasSave), Read(Graph, SettingsFields[0], SaveClass, Saved),
-        Read(Graph, SettingsFields[1], SaveClass, Saved), Read(Graph, SettingsFields[2], SaveClass, Saved));
+        Read(Graph, SettingsFields[1], SaveClass, Saved), Read(Graph, SettingsFields[2], SaveClass, Saved),
+        Read(Graph, SettingsFields[3], SaveClass, Saved));
     auto* Defaults = Node<UK2Node_GetClassDefaults>(Graph);
     Defaults->AllocateDefaultPins();
     auto* ClassPin = Pin(Defaults, TEXT("Class"));
     ClassPin->DefaultObject = CaveClass;
     Defaults->PinDefaultValueChanged(ClassPin);
     ShowVeinSettings(Graph, Pin(HasSave, TEXT("else")), Pin(Defaults, SettingsFields[0]),
-        Pin(Defaults, SettingsFields[1]), Pin(Defaults, SettingsFields[2]));
+        Pin(Defaults, SettingsFields[1]), Pin(Defaults, SettingsFields[2]), Pin(Defaults, SettingsFields[3]));
 }
 
 // Check a digital input key and keep the fire button available.
@@ -317,6 +402,8 @@ void ApplyVeinPage(UEdGraph* Graph, UEdGraphPin* Exec, UClass* CaveClass, UClass
     auto* Write = WriteSetting(Graph, Then(Available), SaveClass, Saved, SettingsFields[0], Key);
     Write = WriteSetting(Graph, Write, SaveClass, Saved, SettingsFields[1], Mode);
     Write = WriteSetting(Graph, Write, SaveClass, Saved, SettingsFields[2], Out(Cap));
+    auto* Hide = Out(Call(Graph, UCheckBox::StaticClass(), TEXT("IsChecked"), nullptr, Read(Graph, TEXT("HideBadge"))));
+    Write = WriteSetting(Graph, Write, SaveClass, Saved, SettingsFields[3], Hide);
     auto* SaveToSlot = Call(Graph, Game::StaticClass(), TEXT("SaveGameToSlot"), Write);
     Pin(SaveToSlot, TEXT("SlotName"))->DefaultValue = VeinSettingsSlot;
     Wire(Saved, Pin(SaveToSlot, TEXT("SaveGameObject")));
@@ -354,16 +441,56 @@ UClass* GenerateVeinPage(UClass* CaveClass, UClass* SaveClass)
     auto* Graph = FBlueprintEditorUtils::FindEventGraph(BP);
     RefreshVeinPage(Graph, VeinPageEvent(Graph, UUserWidget::StaticClass(), TEXT("Construct")), CaveClass, SaveClass);
     RefreshVeinPage(Graph, VeinPageEvent(Graph, Interface, TEXT("HubPageOpened")), CaveClass, SaveClass);
-    auto* Toggle = Node<UK2Node_ComponentBoundEvent>(Graph);
-    Toggle->InitializeComponentBoundEventParams(FindFProperty<FObjectProperty>(BP->GeneratedClass, ToggleControl),
-        FindFProperty<FMulticastDelegateProperty>(UCheckBox::StaticClass(), TEXT("OnCheckStateChanged")));
-    Toggle->AllocateDefaultPins();
-    ShowToggleState(Graph, Then(Toggle), Pin(Toggle, TEXT("bIsChecked")));
-    auto* Apply = Node<UK2Node_ComponentBoundEvent>(Graph);
-    Apply->InitializeComponentBoundEventParams(FindFProperty<FObjectProperty>(BP->GeneratedClass, ApplyControl),
-        FindFProperty<FMulticastDelegateProperty>(UButton::StaticClass(), TEXT("OnClicked")));
-    Apply->AllocateDefaultPins();
-    ApplyVeinPage(Graph, Then(Apply), CaveClass, SaveClass);
+    auto Bind = [&](const TCHAR* Id, UClass* Class, const TCHAR* Delegate) {
+        auto* EventNode = Node<UK2Node_ComponentBoundEvent>(Graph);
+        EventNode->InitializeComponentBoundEventParams(FindFProperty<FObjectProperty>(BP->GeneratedClass, Id),
+            FindFProperty<FMulticastDelegateProperty>(Class, Delegate));
+        EventNode->AllocateDefaultPins();
+        return Then(EventNode);
+    };
+    auto Click = [&](const TCHAR* Id) { return Bind(Id, UButton::StaticClass(), TEXT("OnClicked")); };
+    auto Boolean = [&](bool Value) {
+        auto* Literal = Call(Graph, System::StaticClass(), TEXT("MakeLiteralBool"));
+        Pin(Literal, TEXT("Value"))->DefaultValue = Value ? TEXT("true") : TEXT("false");
+        return Out(Literal);
+    };
+    auto Changed = [&](UEdGraphPin* Exec) {
+        return SetVeinLabel(Graph, Exec, StatusLabel, TEXT("Unsaved changes"), TEXT("尚未应用"));
+    };
+    ApplyVeinPage(Graph, Click(ApplyControl), CaveClass, SaveClass);
+    Changed(SetVeinKey(Graph, Click(TEXT("ResetKey")), nullptr));
+    auto* Reset = SetVeinKey(Graph, Click(TEXT("ResetAll")), nullptr);
+    Reset = SetVeinPair(Graph, Reset, false, Boolean(false));
+    Reset = SetVeinPair(Graph, Reset, true, Boolean(false));
+    auto* Steps = Node<UK2Node_ExecutionSequence>(Graph);
+    Steps->AllocateDefaultPins();
+    Wire(Changed(Reset), Pin(Steps, TEXT("execute")));
+    ShowModeHint(Graph, Steps->GetThenPinGivenIndex(0), Boolean(false));
+    auto* Host = Out(Call(Graph, System::StaticClass(), TEXT("IsServer")));
+    auto* DefaultCap = Call(Graph, USpinBox::StaticClass(), TEXT("SetValue"),
+        When(Graph, Steps->GetThenPinGivenIndex(1), Host), Read(Graph, CapControl));
+    Pin(DefaultCap, TEXT("NewValue"))->DefaultValue = StockMemberLimit;
+    for (bool Second : {false,true})
+    {
+        for (bool Badge : {false,true})
+        {
+            auto* Id = Badge ? (Second ? TEXT("HideBadge") : TEXT("ShowBadge")) :
+                (Second ? ToggleControl : TEXT("HoldControl"));
+            auto* Choice = Bind(Id, UCheckBox::StaticClass(), TEXT("OnCheckStateChanged"));
+            auto* Value = Boolean(Second);
+            auto* Done = Changed(SetVeinPair(Graph, Choice, Badge, Value));
+            if (!Badge) ShowModeHint(Graph, Done, Value);
+        }
+        auto* Delta = Call(Graph, Math::StaticClass(), TEXT("Add_FloatFloat"));
+        Wire(Out(Call(Graph, USpinBox::StaticClass(), TEXT("GetValue"), nullptr, Read(Graph, CapControl))),
+            Pin(Delta, TEXT("A")));
+        Pin(Delta, TEXT("B"))->DefaultValue = Second ? TEXT("1.0") : TEXT("-1.0");
+        auto* Adjust = Call(Graph, USpinBox::StaticClass(), TEXT("SetValue"),
+            Click(Second ? TEXT("More") : TEXT("Less")), Read(Graph, CapControl));
+        Wire(Out(Delta), Pin(Adjust, TEXT("NewValue")));
+    }
+    Changed(Bind(CapControl, USpinBox::StaticClass(), TEXT("OnValueChanged")));
+    Changed(Bind(KeyControl, UInputKeySelector::StaticClass(), TEXT("OnKeySelected")));
     Save(BP);
     return BP->GeneratedClass;
 }

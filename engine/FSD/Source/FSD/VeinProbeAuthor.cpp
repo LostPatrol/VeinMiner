@@ -53,15 +53,12 @@
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/CheckBox.h"
-#include "Components/HorizontalBox.h"
-#include "Components/HorizontalBoxSlot.h"
 #include "Components/InputKeySelector.h"
-#include "Components/ScrollBox.h"
+#include "Components/ScaleBox.h"
+#include "Components/ScaleBoxSlot.h"
 #include "Components/SizeBox.h"
 #include "Components/SpinBox.h"
 #include "Components/TextBlock.h"
-#include "Components/VerticalBox.h"
-#include "Components/VerticalBoxSlot.h"
 #include "WidgetBlueprint.h"
 
 IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl, FSD, "FSD");
@@ -567,6 +564,7 @@ void GenerateGameplay(bool StockOnly, bool Coop)
     if (Coop)
     {
         CoopMembers(BP);
+        check(FBlueprintEditorUtils::AddMemberVariable(BP, SettingsFields[3], MemberType(K2::PC_Boolean)));
         AddHubMember(BP);
         check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("ModeBadge"),
             MemberType(K2::PC_Object, UUserWidget::StaticClass())));
