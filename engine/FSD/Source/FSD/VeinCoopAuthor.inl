@@ -98,19 +98,24 @@ UEdGraphPin* HasCoopIntent(UEdGraph* Graph, UEdGraphPin* Label)
     return Out(Prefix);
 }
 
-// Apply the current host cap to a newly spawned or existing guest worker.
+// Apply the current host policy to a newly spawned or existing guest worker.
 UEdGraphPin* SetGuestChainLimit(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Worker, UClass* SeatClass)
 {
-    for (const auto* Name : {TEXT("MaxChainCells"), TEXT("LargeVeins")})
+    auto Assign = [&](const TCHAR* Name, UEdGraphPin* Value)
     {
         auto* Configure = Node<UK2Node_VariableSet>(Graph);
         Configure->VariableReference.SetExternalMember(FName(Name), SeatClass);
         Configure->AllocateDefaultPins();
         Wire(Exec, Pin(Configure, TEXT("execute")));
         Wire(CoopCast(Graph, Worker, SeatClass), Pin(Configure, TEXT("self")));
-        Wire(Read(Graph, Name), Pin(Configure, Name));
+        Wire(Value, Pin(Configure, Name));
         Exec = Then(Configure);
-    }
+    };
+    for (const auto* Name : {TEXT("MaxChainCells"), TEXT("LargeVeins")}) Assign(Name, Read(Graph, Name));
+    for (const auto& Mineral : Minerals) Assign(Mineral.Disabled, Read(Graph, Mineral.Disabled));
+    // An already aimed guest must be re-evaluated under the new host policy.
+    Assign(TEXT("ArmedForBreak"), Out(Call(Graph, System::StaticClass(), TEXT("MakeLiteralBool"))));
+    Assign(TEXT("CoopLastLabel"), Out(Call(Graph, System::StaticClass(), TEXT("MakeLiteralString"))));
     return Exec;
 }
 
@@ -180,7 +185,7 @@ void UpdateCoopClient(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, 
     auto* Active = Node<UK2Node_IfThenElse>(Graph);
     Active->AllocateDefaultPins();
     Wire(Steps->GetThenPinGivenIndex(1), Pin(Active, TEXT("execute")));
-    Wire(Read(Graph, TEXT("ActivationLatched")), Pin(Active, TEXT("Condition")));
+    Wire(Read(Graph, TEXT("ArmedForBreak")), Pin(Active, TEXT("Condition")));
     RestoreCoopLabel(Graph, Pin(Active, TEXT("else")), PC, Own);
     auto* Requested = When(Graph, Then(Active), Read(Graph, TEXT("ScanRequested")));
     auto* Reset = StoreLiteral(Graph, Requested, TEXT("ScanRequested"), TEXT("false"));
@@ -226,7 +231,10 @@ void PrepareCoopSeat(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, U
     auto* RayResult = Ray(Graph, Terrain, Position, Out(Axis), PointRayLength, ELandscapeCellFilter::Any);
     auto* Hit = Break(Graph, FCSGRaycastHitInfo::StaticStruct(), Pin(RayResult, TEXT("HitInfo")));
     auto* Ore = Material(Graph, Terrain, Pin(Hit, TEXT("Material")));
-    auto* Target = When(Graph, When(Graph, When(Graph, Near, Out(RayResult)), Valid(Graph, Ore)), IsSupportedOre(Graph, Ore, Ores));
+    UEdGraphPin* Rejected = nullptr;
+    auto* ValidHit = When(Graph, When(Graph, Near, Out(RayResult)), Valid(Graph, Ore));
+    auto* Target = EligibleMineral(Graph, ValidHit, Ore, Ores, Rejected);
+    Store(Graph, Rejected, TEXT("CoopLastLabel"), Label);
     // Keep the last valid snapshot until the new aim resolves or the guest releases the mode.
     auto* Accepted = Store(Graph, Target, TEXT("CoopLastLabel"), Label);
     auto* Seed = Store(Graph, Accepted, TEXT("ScanSeed"), Position);

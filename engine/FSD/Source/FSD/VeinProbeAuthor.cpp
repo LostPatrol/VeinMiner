@@ -50,6 +50,9 @@
 #include "Brushes/SlateColorBrush.h"
 #include "Brushes/SlateNoResource.h"
 #include "Components/Border.h"
+#include "Components/Image.h"
+#include "Components/WidgetSwitcher.h"
+#include "Engine/Texture2D.h"
 #include "Components/Button.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
@@ -80,10 +83,12 @@ constexpr TCHAR GoldMaskPath[] = TEXT("/Game/VeinMinerProbe/BP_GoldMask");
 constexpr TCHAR GameplayPath[] = TEXT("/Game/VeinMiner/InitCave");
 // The co-op worker runs on the authority and has no replication channel.
 constexpr TCHAR CoopSeatPath[] = TEXT("/Game/VeinMiner/BP_VeinGuestSeat");
-constexpr const TCHAR* OreNames[] = {
-    TEXT("Gold"), TEXT("Nitra"), TEXT("Generic_Morkite"), TEXT("Hollomite"),
-    TEXT("Bismor"), TEXT("Croppa"), TEXT("Magnite"), TEXT("Dystrum")
-};
+#include "VeinMinerals.inl"
+
+bool StockExclusive(const FVeinMineral& Mineral)
+{
+    return FCString::Strcmp(Mineral.Ore, TEXT("Gold_Melted")) == 0;
+}
 // Cover a vein branch and its neighbors to verify material masking independently of radius.
 constexpr float MaskHalfSize = 64.0f;
 // Keep the diagnostic slow enough for live use while reading the native operation array.
@@ -305,8 +310,7 @@ UEdGraphPin* SampleInterior(UEdGraph* Graph, UEdGraphPin* Label, UEdGraphPin* Te
 UK2Node_MacroInstance* ForEachMapping(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Array);
 UEdGraphPin* CoopCast(UEdGraph* Graph, UEdGraphPin* Object, UClass* Type);
 #include "VeinStockCutAuthor.inl"
-struct FVeinMask;
-UEdGraphPin* IsSupportedOre(UEdGraph* Graph, UEdGraphPin* Ore, const TArray<FVeinMask>& Masks);
+
 #include "VeinGuestCutAuthor.inl"
 #include "VeinChainProbe.inl"
 #include "VeinGameplayAuthor.inl"
@@ -508,6 +512,8 @@ UClass* GenerateGuestSeat(const TArray<FVeinMask>& Ores)
     auto* BP = Create(CoopSeatPath, AActor::StaticClass());
     TopologyMembers(BP, true);
     ChainMembers(BP);
+    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("AimMaterialName"), MemberType(K2::PC_String)));
+    MineralMembers(BP);
     StockCutMembers(BP);
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("GuestRemovalSeen"), MemberType(K2::PC_Boolean)));
     FEdGraphPinType Text;
@@ -549,17 +555,19 @@ UClass* GenerateGuestSeat(const TArray<FVeinMask>& Ores)
 void GenerateGameplay(bool StockOnly, bool Coop)
 {
     TArray<FVeinMask> Masks;
-    for (const auto* OreName : OreNames)
+    for (const auto& Mineral : Minerals)
     {
+        if (!StockOnly && StockExclusive(Mineral)) continue;
+        const auto* OreName = Mineral.Ore;
         const FString Path = GameplayMaskPath(OreName);
-        Masks.Add({FString(TEXT("TM_")) + OreName, StockOnly ? nullptr : GenerateMask(*Path, OreName)});
+        Masks.Add({FString(TEXT("TM_")) + OreName, StockOnly ? nullptr : GenerateMask(*Path, OreName), Mineral.Disabled});
     }
-    // The Crassus shell pays out gold but has its own terrain material.
-    if (StockOnly) Masks.Add({TEXT("TM_Gold_Melted"), nullptr});
     auto* BP = Create(GameplayPath, AActor::StaticClass());
     TopologyMembers(BP, StockOnly);
     ChainMembers(BP);
     InputMembers(BP);
+    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("AimMaterialName"), MemberType(K2::PC_String)));
+    MineralMembers(BP);
     if (StockOnly)
     {
         StockCutMembers(BP);
@@ -655,7 +663,8 @@ bool FilterRegistry(const FString& InputPath, const FString& OutputPath, bool Ga
             for (const auto* Path : {CoopSeatPath, SettingsSavePath, HubPagePath, HubRegistrarPath, RigInitPath, ModeBadgePath})
                 Packages.Add(FName(Path));
         if (!StockOnly)
-            for (const auto* OreName : OreNames) Packages.Add(FName(*GameplayMaskPath(OreName)));
+            for (const auto& Mineral : Minerals)
+                if (!StockExclusive(Mineral)) Packages.Add(FName(*GameplayMaskPath(Mineral.Ore)));
     }
     else Packages = {FName(InitPath), FName(ReceiptPath), FName(GoldMaskPath)};
     FAssetRegistrySerializationOptions Options;

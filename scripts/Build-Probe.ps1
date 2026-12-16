@@ -23,6 +23,7 @@ $null = New-Item -ItemType Directory -Path $BuildRoot,$evidence -Force
 Get-CimInstance Win32_Process | Where-Object Name -Match '^(FSD|Unreal|UE4|CrashReportClient|ShaderCompileWorker)' |
     Select-Object Name,ProcessId,ParentProcessId,ExecutablePath | Export-Csv -LiteralPath "$evidence/process-before.csv" -NoTypeInformation
 Copy-Item -LiteralPath (Join-Path $source 'FSD.uproject'),(Join-Path $source 'Source') -Destination $BuildRoot -Recurse -Force
+Copy-Item -LiteralPath "$root/ui/VeinMinerals.inl" -Destination "$BuildRoot/Source/FSD/" -Force
 Write-Host "Probe build evidence $evidence"
 
 # Stage only the pinned editor interfaces; the installed Mod Hub supplies its runtime assets.

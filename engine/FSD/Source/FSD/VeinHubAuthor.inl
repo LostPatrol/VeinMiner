@@ -79,9 +79,10 @@ void BuildVeinSettingsForm(UWidgetBlueprint* BP)
     const auto Dark = Color(25,24,23), Shade = Color(41,39,35), Field = Color(62,58,49);
     const auto Amber = Color(255,198,71), Ink = Color(255,249,235), Soft = Color(205,201,191);
     const auto Selected = Color(177,125,30), Hover = Color(94,81,53), Line = Color(73,67,54);
+    float PanelTop = 0;
     auto Place = [&](UWidget* Widget, float X, float Y, float W, float H) {
         auto* Slot = Page->AddChildToCanvas(Widget);
-        Slot->SetPosition({X,Y});
+        Slot->SetPosition({X,Y-PanelTop});
         Slot->SetSize({W,H});
         Slot->SetAlignment({0,0});
     };
@@ -111,6 +112,7 @@ void BuildVeinSettingsForm(UWidgetBlueprint* BP)
         Wrap->SetContent(Text);
         Wrap->SetVisibility(ESlateVisibility::HitTestInvisible);
         Place(Wrap, X,Y,W,H);
+        return Text;
     };
     auto Button = [&](const TCHAR* Id, const TCHAR* Caption, int X, int Y, int W, int H, FLinearColor Base) {
         auto* Control = Tree->ConstructWidget<UButton>(UButton::StaticClass(), Id);
@@ -171,6 +173,18 @@ void BuildVeinSettingsForm(UWidgetBlueprint* BP)
     Paint(38,19,12,3,Amber,60);
     Label(TEXT("PageTitle"),69,0,195,48,21,Dark);
 
+    Option(TEXT("GeneralTab"),TEXT("GeneralTitle"),605,4);
+    Option(TEXT("MineralsTab"),TEXT("MineralsTitle"),833,4);
+    auto* Shell = Page;
+    auto* Panels = Tree->ConstructWidget<UWidgetSwitcher>(UWidgetSwitcher::StaticClass(), TEXT("Panels"));
+    Panels->bIsVariable = true;
+    Place(Panels,0,48,1080,464);
+    PanelTop = 48;
+    auto Panel = [&]() {
+        Page = Tree->ConstructWidget<UCanvasPanel>();
+        Panels->AddChild(Page);
+    };
+    Panel();
     Section(TEXT("ControlsHeading"),59,854);
     Button(TEXT("ResetKey"),TEXT("ResetKeyText"),870,61,185,32,Shade);
     // Return arrow on the key reset action.
@@ -231,6 +245,36 @@ void BuildVeinSettingsForm(UWidgetBlueprint* BP)
     Option(TEXT("StandardControl"),TEXT("StandardText"),605,416);
     Option(TEXT("LargeControl"),TEXT("LargeText"),833,416);
     Label(TEXT("CapHint"),47,460,1008,34,15,Soft);
+
+    Panel();
+    Section(TEXT("MineralsHeading"),65,665);
+    Button(TEXT("EnableAll"),TEXT("EnableAllText"),681,64,181,38,Field);
+    Button(TEXT("DisableAll"),TEXT("DisableAllText"),874,64,181,38,Field);
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(Minerals); ++Index)
+    {
+        const auto& M = Minerals[Index];
+        const int X = 25 + 347 * (Index % 3), Y = 120 + 111 * (Index / 3);
+        // Full-card hit target, with the art and status overlaid as non-interactive widgets.
+        auto* Card = Tree->ConstructWidget<UCheckBox>(UCheckBox::StaticClass(), *M.Widget(TEXT("Allow")));
+        Card->bIsVariable = true;
+        Card->WidgetStyle.SetCheckBoxType(ESlateCheckBoxType::ToggleButton)
+            .SetPadding(FMargin(0)).SetBorderBackgroundColor(FSlateColor(FLinearColor::White))
+            .SetUncheckedImage(FSlateColorBrush(Shade)).SetUncheckedHoveredImage(FSlateColorBrush(Field))
+            .SetUncheckedPressedImage(FSlateColorBrush(Hover)).SetCheckedImage(FSlateColorBrush(Color(92,70,31)))
+            .SetCheckedHoveredImage(FSlateColorBrush(Color(128,93,32))).SetCheckedPressedImage(FSlateColorBrush(Selected));
+        Place(Card,X,Y,336,99);
+        Paint(X+14,Y+14,71,71,Dark);
+        auto* Art = Tree->ConstructWidget<UImage>(UImage::StaticClass(), *M.Widget(TEXT("Icon")));
+        Art->bIsVariable = true;
+        Art->SetVisibility(ESlateVisibility::HitTestInvisible);
+        Place(Art,X+19,Y+19,61,61);
+        Label(*M.Widget(TEXT("OreName")),X+102,Y,165,99,18,Ink);
+        Paint(X+265,Y+32,56,35,Dark);
+        Label(*M.Widget(TEXT("State")),X+265,Y+32,56,35,14,Amber)->SetJustification(ETextJustify::Center);
+    }
+    Label(TEXT("MineralsHint"),30,452,1020,44,15,Soft);
+    Page = Shell;
+    PanelTop = 0;
     Paint(25,512,1030,1,Line);
     Label(StatusLabel,47,532,540,40,15,Amber);
     Button(TEXT("ResetAll"),TEXT("ResetText"),605,532,222,40,Field);
@@ -238,7 +282,7 @@ void BuildVeinSettingsForm(UWidgetBlueprint* BP)
 }
 
 // Use the game language for labels and for the key selector's capture prompt.
-UEdGraphPin* VeinLocalizedText(UEdGraph* Graph, const TCHAR* English, const TCHAR* Chinese)
+UEdGraphPin* VeinLocalizedString(UEdGraph* Graph, const TCHAR* English, const TCHAR* Chinese)
 {
     auto* Language = Out(Call(Graph, UKismetInternationalizationLibrary::StaticClass(), TEXT("GetCurrentLanguage")));
     auto* Prefix = Call(Graph, Strings::StaticClass(), TEXT("StartsWith"));
@@ -248,8 +292,13 @@ UEdGraphPin* VeinLocalizedText(UEdGraph* Graph, const TCHAR* English, const TCHA
     Pin(Choose, TEXT("A"))->DefaultValue = Chinese;
     Pin(Choose, TEXT("B"))->DefaultValue = English;
     Wire(Out(Prefix), Pin(Choose, TEXT("bPickA")));
+    return Out(Choose);
+}
+
+UEdGraphPin* VeinLocalizedText(UEdGraph* Graph, const TCHAR* English, const TCHAR* Chinese)
+{
     auto* Text = Call(Graph, UKismetTextLibrary::StaticClass(), TEXT("Conv_StringToText"));
-    Wire(Out(Choose), Pin(Text, TEXT("InString")));
+    Wire(VeinLocalizedString(Graph, English, Chinese), Pin(Text, TEXT("InString")));
     return Out(Text);
 }
 
@@ -311,6 +360,74 @@ void ShowVeinSettings(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Key, UEdG
     ShowModeHint(Graph, Exec, Mode);
 }
 
+UEdGraphPin* MineralChecked(UEdGraph* Graph, const FVeinMineral& M)
+{
+    return Out(Call(Graph, UCheckBox::StaticClass(), TEXT("IsChecked"), nullptr, Read(Graph, *M.Widget(TEXT("Allow")))));
+}
+
+UEdGraphPin* InvertMineral(UEdGraph* Graph, UEdGraphPin* Value)
+{
+    auto* Invert = Call(Graph, Math::StaticClass(), TEXT("Not_PreBool"));
+    Wire(Value, Pin(Invert, TEXT("A")));
+    return Out(Invert);
+}
+
+UEdGraphPin* MineralStatus(UEdGraph* Graph, UEdGraphPin* Exec, const FVeinMineral& M)
+{
+    auto* Status = Call(Graph, Math::StaticClass(), TEXT("SelectString"));
+    Wire(VeinLocalizedString(Graph, TEXT("ON"), TEXT("开启")), Pin(Status, TEXT("A")));
+    Wire(VeinLocalizedString(Graph, TEXT("OFF"), TEXT("关闭")), Pin(Status, TEXT("B")));
+    Wire(MineralChecked(Graph, M), Pin(Status, TEXT("bPickA")));
+    auto* Text = Call(Graph, UKismetTextLibrary::StaticClass(), TEXT("Conv_StringToText"));
+    Wire(Out(Status), Pin(Text, TEXT("InString")));
+    auto* Set = Call(Graph, UTextBlock::StaticClass(), TEXT("SetText"), Exec, Read(Graph, *M.Widget(TEXT("State"))));
+    Wire(Out(Text), Pin(Set, TEXT("InText")));
+    return Then(Set);
+}
+
+UEdGraphPin* ShowMinerals(UEdGraph* Graph, UEdGraphPin* Exec, bool Enable,
+    UClass* SaveClass = nullptr, UEdGraphPin* Saved = nullptr)
+{
+    for (const auto& M : Minerals)
+    {
+        auto* Set = Call(Graph, UCheckBox::StaticClass(), TEXT("SetIsChecked"), Exec, Read(Graph, *M.Widget(TEXT("Allow"))));
+        auto* Checked = Pin(Set, TEXT("InIsChecked"));
+        if (Saved) Wire(InvertMineral(Graph, Read(Graph, M.Disabled, SaveClass, Saved)), Checked);
+        else Checked->DefaultValue = Enable ? TEXT("true") : TEXT("false");
+        Exec = MineralStatus(Graph, Then(Set), M);
+    }
+    return Exec;
+}
+
+// Resolve the game's own textures once per widget construction. No art is cooked into our Pak.
+UEdGraphPin* MineralArt(UEdGraph* Graph, UEdGraphPin* Exec)
+{
+    for (const auto& M : Minerals)
+    {
+        const FString Asset = FString(TEXT("Icons_Resources_Outline_")) + M.Icon;
+        auto* Path = Call(Graph, System::StaticClass(), TEXT("MakeSoftObjectPath"));
+        Pin(Path, TEXT("PathString"))->DefaultValue = FString(TEXT("/Game/UI/Art/Icons/Icons_Resources/New_Resource_Icons/")) + Asset + TEXT(".") + Asset;
+        auto* Reference = Call(Graph, System::StaticClass(), TEXT("Conv_SoftObjPathToSoftObjRef"));
+        Wire(Out(Path), Pin(Reference, TEXT("SoftObjectPath")));
+        auto* Load = Call(Graph, System::StaticClass(), TEXT("LoadAsset_Blocking"), Exec);
+        Wire(Out(Reference), Pin(Load, TEXT("Asset")));
+        auto* Brush = Call(Graph, UImage::StaticClass(), TEXT("SetBrushFromTexture"), Then(Load), Read(Graph, *M.Widget(TEXT("Icon"))));
+        Wire(CoopCast(Graph, Out(Load), UTexture2D::StaticClass()), Pin(Brush, TEXT("Texture")));
+        Exec = Then(Brush);
+    }
+    return Exec;
+}
+
+UEdGraphPin* SwitchVeinPanel(UEdGraph* Graph, UEdGraphPin* Exec, bool MineralsVisible)
+{
+    auto* Choice = Call(Graph, System::StaticClass(), TEXT("MakeLiteralBool"));
+    Pin(Choice, TEXT("Value"))->DefaultValue = MineralsVisible ? TEXT("true") : TEXT("false");
+    Exec = SetVeinPair(Graph, Exec, TEXT("GeneralTab"), TEXT("MineralsTab"), Out(Choice));
+    auto* Select = Call(Graph, UWidgetSwitcher::StaticClass(), TEXT("SetActiveWidgetIndex"), Exec, Read(Graph, TEXT("Panels")));
+    Pin(Select, TEXT("Index"))->DefaultValue = MineralsVisible ? TEXT("1") : TEXT("0");
+    return Then(Select);
+}
+
 // Load saved values or display the current class defaults, including legacy Engine.ini.
 void RefreshVeinPage(UEdGraph* Graph, UEdGraphPin* Exec, UClass* CaveClass, UClass* SaveClass)
 {
@@ -318,6 +435,13 @@ void RefreshVeinPage(UEdGraph* Graph, UEdGraphPin* Exec, UClass* CaveClass, UCla
     Wire(VeinLocalizedText(Graph, TEXT("Press a key"), TEXT("请按键")), Pin(Prompt, TEXT("InKeySelectionText")));
     Exec = Then(Prompt);
     Exec = SetVeinLabel(Graph, Exec, TEXT("PageTitle"), TEXT("Vein Miner"), TEXT("连锁采矿"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("GeneralTitle"), TEXT("General"), TEXT("常规设置"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("MineralsTitle"), TEXT("Minerals"), TEXT("连锁矿物"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("MineralsHeading"), TEXT("Chain mining"), TEXT("选择连锁矿物"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("EnableAllText"), TEXT("Enable all"), TEXT("全部开启"));
+    Exec = SetVeinLabel(Graph, Exec, TEXT("DisableAllText"), TEXT("Disable all"), TEXT("全部关闭"));
+    for (const auto& M : Minerals)
+        Exec = SetVeinLabel(Graph, Exec, *M.Widget(TEXT("OreName")), M.English, M.Chinese);
     Exec = SetVeinLabel(Graph, Exec, TEXT("ControlsHeading"), TEXT("Controls"), TEXT("个人操作"));
     Exec = SetVeinLabel(Graph, Exec, TEXT("ResetKeyText"), TEXT("Reset key"), TEXT("重置按键"));
     Exec = SetVeinLabel(Graph, Exec, TEXT("KeyLabel"), TEXT("Activation key"), TEXT("激活按键"));
@@ -346,14 +470,20 @@ void RefreshVeinPage(UEdGraph* Graph, UEdGraphPin* Exec, UClass* CaveClass, UCla
     Parts->AllocateDefaultPins();
     Wire(Exec, Pin(Parts, TEXT("execute")));
     auto* Role = VeinBranch(Graph, Parts->GetThenPinGivenIndex(0), Host);
-    SetVeinLabel(Graph, Then(Role), TEXT("CapHint"), TEXT("Off uses 1–2048 samples. On allows 16,384 samples and up to 900 extra strikes in 150 s."),
+    auto* HostHint = SetVeinLabel(Graph, Then(Role), TEXT("MineralsHint"),
+        TEXT("Your choices apply to the team. Melted Gold is the shell left by a Crassus Detonator."),
+        TEXT("房主的选择对全队生效。熔化金块指自爆王虫留下的黄金球壳。"));
+    auto* GuestHint = SetVeinLabel(Graph, Pin(Role, TEXT("else")), TEXT("MineralsHint"),
+        TEXT("The host must also allow the mineral. Melted Gold comes from a Crassus Detonator."),
+        TEXT("仅当房主也允许时才能连锁。熔化金块指自爆王虫留下的黄金球壳。"));
+    SetVeinLabel(Graph, HostHint, TEXT("CapHint"), TEXT("Off uses 1–2048 samples. On allows 16,384 samples and up to 900 extra strikes in 150 s."),
         TEXT("关闭时采样 1–2048 点。开启后全队每次最多采样 16384 点，150 秒内最多追加 900 镐。"));
-    SetVeinLabel(Graph, Pin(Role, TEXT("else")), TEXT("CapHint"), TEXT("Only the host can change the team limit."),
+    SetVeinLabel(Graph, GuestHint, TEXT("CapHint"), TEXT("Only the host can change the team limit."),
         TEXT("仅房主可修改。当前任务使用房主设置的上限。"));
     UEdGraphPin* Next = nullptr;
     auto* Saved = LoadVeinSettings(Graph, Parts->GetThenPinGivenIndex(1), SaveClass, Next);
     auto* HasSave = VeinBranch(Graph, Next, Valid(Graph, Saved));
-    ShowVeinSettings(Graph, Then(HasSave), Read(Graph, SettingsFields[0], SaveClass, Saved),
+    ShowVeinSettings(Graph, ShowMinerals(Graph, Then(HasSave), true, SaveClass, Saved), Read(Graph, SettingsFields[0], SaveClass, Saved),
         Read(Graph, SettingsFields[1], SaveClass, Saved), Read(Graph, SettingsFields[2], SaveClass, Saved),
         Read(Graph, SettingsFields[3], SaveClass, Saved), Read(Graph, SettingsFields[4], SaveClass, Saved));
     auto* Defaults = Node<UK2Node_GetClassDefaults>(Graph);
@@ -361,7 +491,7 @@ void RefreshVeinPage(UEdGraph* Graph, UEdGraphPin* Exec, UClass* CaveClass, UCla
     auto* ClassPin = Pin(Defaults, TEXT("Class"));
     ClassPin->DefaultObject = CaveClass;
     Defaults->PinDefaultValueChanged(ClassPin);
-    ShowVeinSettings(Graph, Pin(HasSave, TEXT("else")), Pin(Defaults, SettingsFields[0]),
+    ShowVeinSettings(Graph, ShowMinerals(Graph, Pin(HasSave, TEXT("else")), true), Pin(Defaults, SettingsFields[0]),
         Pin(Defaults, SettingsFields[1]), Pin(Defaults, SettingsFields[2]), Pin(Defaults, SettingsFields[3]),
         Pin(Defaults, SettingsFields[4]));
 }
@@ -414,6 +544,8 @@ void ApplyVeinPage(UEdGraph* Graph, UEdGraphPin* Exec, UClass* CaveClass, UClass
     Write = WriteSetting(Graph, Write, SaveClass, Saved, SettingsFields[3], Hide);
     auto* Large = Out(Call(Graph, UCheckBox::StaticClass(), TEXT("IsChecked"), nullptr, Read(Graph, TEXT("LargeControl"))));
     Write = WriteSetting(Graph, Write, SaveClass, Saved, SettingsFields[4], Large);
+    for (const auto& M : Minerals)
+        Write = WriteSetting(Graph, Write, SaveClass, Saved, M.Disabled, InvertMineral(Graph, MineralChecked(Graph, M)));
     auto* SaveToSlot = Call(Graph, Game::StaticClass(), TEXT("SaveGameToSlot"), Write);
     Pin(SaveToSlot, TEXT("SlotName"))->DefaultValue = VeinSettingsSlot;
     Wire(Saved, Pin(SaveToSlot, TEXT("SaveGameObject")));
@@ -449,7 +581,8 @@ UClass* GenerateVeinPage(UClass* CaveClass, UClass* SaveClass)
     BuildVeinSettingsForm(BP);
     FKismetEditorUtilities::CompileBlueprint(BP);
     auto* Graph = FBlueprintEditorUtils::FindEventGraph(BP);
-    RefreshVeinPage(Graph, VeinPageEvent(Graph, UUserWidget::StaticClass(), TEXT("Construct")), CaveClass, SaveClass);
+    auto* Start = VeinPageEvent(Graph, UUserWidget::StaticClass(), TEXT("Construct"));
+    RefreshVeinPage(Graph, MineralArt(Graph, SwitchVeinPanel(Graph, Start, false)), CaveClass, SaveClass);
     RefreshVeinPage(Graph, VeinPageEvent(Graph, Interface, TEXT("HubPageOpened")), CaveClass, SaveClass);
     auto Bind = [&](const TCHAR* Id, UClass* Class, const TCHAR* Delegate) {
         auto* EventNode = Node<UK2Node_ComponentBoundEvent>(Graph);
@@ -474,7 +607,7 @@ UClass* GenerateVeinPage(UClass* CaveClass, UClass* SaveClass)
     Reset = SetVeinPair(Graph, Reset, TEXT("ShowBadge"), TEXT("HideBadge"), Boolean(false));
     auto* Steps = Node<UK2Node_ExecutionSequence>(Graph);
     Steps->AllocateDefaultPins();
-    Wire(Changed(Reset), Pin(Steps, TEXT("execute")));
+    Wire(Changed(ShowMinerals(Graph, Reset, true)), Pin(Steps, TEXT("execute")));
     ShowModeHint(Graph, Steps->GetThenPinGivenIndex(0), Boolean(false));
     auto* Host = Out(Call(Graph, System::StaticClass(), TEXT("IsServer")));
     auto* DefaultCap = Call(Graph, USpinBox::StaticClass(), TEXT("SetValue"),
@@ -500,6 +633,13 @@ UClass* GenerateVeinPage(UClass* CaveClass, UClass* SaveClass)
     }
     Changed(Bind(CapControl, USpinBox::StaticClass(), TEXT("OnValueChanged")));
     Changed(Bind(KeyControl, UInputKeySelector::StaticClass(), TEXT("OnKeySelected")));
+    auto Check = [&](const TCHAR* Name) { return Bind(Name, UCheckBox::StaticClass(), TEXT("OnCheckStateChanged")); };
+    SwitchVeinPanel(Graph, Check(TEXT("GeneralTab")), false);
+    SwitchVeinPanel(Graph, Check(TEXT("MineralsTab")), true);
+    Changed(ShowMinerals(Graph, Click(TEXT("EnableAll")), true));
+    Changed(ShowMinerals(Graph, Click(TEXT("DisableAll")), false));
+    for (const auto& M : Minerals)
+        Changed(MineralStatus(Graph, Check(*M.Widget(TEXT("Allow"))), M));
     Save(BP);
     return BP->GeneratedClass;
 }

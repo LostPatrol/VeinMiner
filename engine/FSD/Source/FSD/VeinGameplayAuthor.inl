@@ -86,26 +86,37 @@ UEdGraphPin* UpdateActivation(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* P
     return Store(Graph, Exec, TEXT("ActivationLatched"), Out(Pick));
 }
 
-// Author a boolean test of whether the resolved stock material has a filter class.
-UEdGraphPin* IsSupportedOre(UEdGraph* Graph, UEdGraphPin* Ore, const TArray<FVeinMask>& Masks)
+// Reject disabled targets before scanning. Leave transient misses alone while a native swing resolves.
+UEdGraphPin* EligibleMineral(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Ore,
+    const TArray<FVeinMask>& Masks, UEdGraphPin*& Rejected)
 {
-    auto* Name = TextValue(Graph, Ore, TEXT("GetObjectName"), TEXT("Object"), System::StaticClass());
+    // Cache the resolved name so both tests share one terrain query.
+    auto* Resolve = TextValue(Graph, Ore, TEXT("GetObjectName"), TEXT("Object"), System::StaticClass());
+    Exec = Store(Graph, Exec, TEXT("AimMaterialName"), Resolve);
+    auto* Name = Read(Graph, TEXT("AimMaterialName"));
     UEdGraphPin* Supported = nullptr;
+    UEdGraphPin* Disabled = nullptr;
+    auto Either = [&](UEdGraphPin* Previous, UEdGraphPin* Value) {
+        if (!Previous) return Value;
+        auto* Combine = Call(Graph, Math::StaticClass(), TEXT("BooleanOR"));
+        Wire(Previous, Pin(Combine, TEXT("A")));
+        Wire(Value, Pin(Combine, TEXT("B")));
+        return Out(Combine);
+    };
     for (const auto& Mask : Masks)
     {
         auto* Match = Call(Graph, Strings::StaticClass(), TEXT("EqualEqual_StrStr"));
         Wire(Name, Pin(Match, TEXT("A")));
         Pin(Match, TEXT("B"))->DefaultValue = Mask.Material;
-        if (Supported)
-        {
-            auto* Either = Call(Graph, Math::StaticClass(), TEXT("BooleanOR"));
-            Wire(Supported, Pin(Either, TEXT("A")));
-            Wire(Out(Match), Pin(Either, TEXT("B")));
-            Supported = Out(Either);
-        }
-        else Supported = Out(Match);
+        Supported = Either(Supported, Out(Match));
+        auto* Skip = Call(Graph, Math::StaticClass(), TEXT("BooleanAND"));
+        Wire(Out(Match), Pin(Skip, TEXT("A")));
+        Wire(Read(Graph, Mask.Disabled), Pin(Skip, TEXT("B")));
+        Disabled = Either(Disabled, Out(Skip));
     }
-    return Supported;
+    auto* Blocked = When(Graph, When(Graph, Exec, Supported), Disabled);
+    Rejected = StoreLiteral(Graph, Blocked, TEXT("ArmedForBreak"), TEXT("false"));
+    return Pin(Blocked->GetOwningNode(), TEXT("else"));
 }
 
 // Capture a connected snapshot before the stock swing changes the terrain.
@@ -125,7 +136,8 @@ void PrepareVein(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, const
     auto* Aim = When(Graph, When(Graph, Idle, Valid(Graph, Camera)), Out(Raycast));
     auto* Hit = Break(Graph, FCSGRaycastHitInfo::StaticStruct(), Pin(Raycast, TEXT("HitInfo")));
     auto* Ore = Material(Graph, Terrain, Pin(Hit, TEXT("Material")));
-    auto* Eligible = When(Graph, When(Graph, Aim, Valid(Graph, Ore)), IsSupportedOre(Graph, Ore, Masks));
+    UEdGraphPin* Rejected = nullptr;
+    auto* Eligible = EligibleMineral(Graph, When(Graph, Aim, Valid(Graph, Ore)), Ore, Masks, Rejected);
     auto* Offset = Call(Graph, Math::StaticClass(), TEXT("Multiply_VectorFloat"));
     Wire(Pin(Hit, TEXT("Normal")), Pin(Offset, TEXT("A")));
     Pin(Offset, TEXT("B"))->DefaultValue = GameplaySeedOffset;

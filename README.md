@@ -27,11 +27,17 @@ The game credits each strike to the miner who started the chain. Mining continue
 
 With [Mod Hub](https://mod.io/g/drg/m/mod-hub) installed, press **H** in the Space Rig or a mission and open **Vein Miner → Settings**.
 
+Open **Minerals** to choose which ores can start a chain. Click a card, or use **Enable all** or **Disable all**, then select **Apply**. All nine options start enabled, including when you upgrade. Gold and **Melted Gold** (the Crassus shell) have separate switches. Disabling a mineral leaves normal mining available.
+
+The host's choices set the team permissions. Guests with the Pak can turn off additional minerals for themselves. Both players must enable a mineral for a guest to start a chain. The same rules apply to standard and extra-large veins.
+
+Open **General** to configure the controls and limits.
+
 - **Activation key** defaults to the grave/tilde key. Click the binding and press the key you want. **Reset key** restores just this binding.
 - **Activation mode** defaults to **Hold**. Hold the key until your pickaxe breaks ore. In **Toggle** mode, tap once to arm chain mining and again to disarm it. Your fire and pickaxe controls stay unchanged.
 - **Crosshair indicator** shows **VEIN MINER** while armed. Choose **Hide** to turn off the label in both modes.
 - **Standard sample limit** under **Host settings** defaults to 1024 and accepts 1–2048 terrain sample points per chain. Use the arrows, drag the value or enter a number.
-- **Extra-large veins** is off by default. Turning it on overrides the standard limit for the whole team. Scans run across frames and each chain allows up to 16,384 sample points, 900 additional strikes and 150 seconds. This applies to every supported ore. Large chains can increase CPU load and leave fragments behind. To stop an extended chain, turn this setting off and select **Apply**.
+- **Extra-large veins** is off by default. Turning it on overrides the standard limit for the whole team. Scans run across frames and each chain allows up to 16,384 sample points, 900 additional strikes and 150 seconds. This applies to every enabled ore. Large chains can increase CPU load and leave fragments behind. To stop an extended chain, turn this setting off and select **Apply**.
 
 Select **Apply** to save changes, including resets, on this machine and use them in the current mission. **Restore defaults** resets all settings you can edit. Mod Hub is optional for gameplay.
 

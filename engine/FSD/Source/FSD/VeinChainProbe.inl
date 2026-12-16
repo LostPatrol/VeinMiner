@@ -14,6 +14,7 @@ struct FVeinMask
 {
     FString Material;
     UClass* Class;
+    const TCHAR* Disabled;
 };
 
 // Expose the arm switch and preserve the queue cursor between host ticks.

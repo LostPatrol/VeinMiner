@@ -48,6 +48,12 @@ UEdGraphPin* WriteSetting(UEdGraph* Graph, UEdGraphPin* Exec, UClass* SaveClass,
     return Then(Set);
 }
 
+void MineralMembers(UBlueprint* BP)
+{
+    for (const auto& Mineral : Minerals)
+        check(FBlueprintEditorUtils::AddMemberVariable(BP, Mineral.Disabled, MemberType(K2::PC_Boolean)));
+}
+
 // Cook the user preferences as a stock USaveGame subclass.
 UClass* GenerateSettingsSave()
 {
@@ -58,6 +64,7 @@ UClass* GenerateSettingsSave()
     // Older saves omit this opt-out flag, so their badge stays visible.
     check(FBlueprintEditorUtils::AddMemberVariable(BP, SettingsFields[3], MemberType(K2::PC_Boolean)));
     check(FBlueprintEditorUtils::AddMemberVariable(BP, SettingsFields[4], MemberType(K2::PC_Boolean)));
+    MineralMembers(BP);
     for (auto& Field : BP->NewVariables) Field.PropertyFlags |= CPF_SaveGame;
     Save(BP);
     return BP->GeneratedClass;
@@ -80,6 +87,9 @@ void ReadSettingsIntoCave(UEdGraph* Graph, UEdGraphPin* Exec, UClass* SaveClass,
     auto* Apply = When(Graph, Next, Valid(Graph, Saved));
     for (const auto* Field : SettingsFields)
         Apply = Store(Graph, Apply, Field, Read(Graph, Field, SaveClass, Saved));
+
+    for (const auto& Mineral : Minerals)
+        Apply = Store(Graph, Apply, Mineral.Disabled, Read(Graph, Mineral.Disabled, SaveClass, Saved));
 
     // Applying settings never turns on chain mining by itself.
     Apply = StoreLiteral(Graph, Apply, TEXT("ActivationLatched"), TEXT("false"));
