@@ -1,7 +1,7 @@
 // Author local activation and pre-hit ore tracking without modifying the player's bindings.
 
 // Use the stock pickaxe's practical targeting range and an interior seed behind the hit.
-constexpr TCHAR GameplayAimRange[] = TEXT("225.0");
+constexpr TCHAR GameplayAimRange[] = TEXT("300.0");
 constexpr TCHAR GameplaySeedOffset[] = TEXT("-8.0");
 constexpr TCHAR AimChangeSquared[] = TEXT("400.0");
 

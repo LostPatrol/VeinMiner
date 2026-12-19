@@ -4,7 +4,9 @@
 constexpr TCHAR CoopBeacon[] = TEXT("Vein Miner co-op v1");
 constexpr TCHAR CoopAimPrefix[] = TEXT("Vein Miner aim v1 ");
 // Validate an interior aim against the remote pawn before accepting its native break.
-constexpr TCHAR CoopReachSquared[] = TEXT("90000.0");
+// The 300 cm ray starts at the camera. Allow for eye height and the 8 cm
+// interior offset when measuring from the pawn. A real nearby dig is still required.
+constexpr TCHAR CoopReachSquared[] = TEXT("140625.0"); // 375 cm
 
 // Cast an engine object through its original runtime type.
 UEdGraphPin* CoopCast(UEdGraph* Graph, UEdGraphPin* Object, UClass* Type)
@@ -27,6 +29,9 @@ void CoopMembers(UBlueprint* BP)
     Flag.PinCategory = K2::PC_Boolean;
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("CoopLabelActive"), Flag));
     check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("CoopHostVisible"), Flag));
+    FEdGraphPinType Seconds;
+    Seconds.PinCategory = K2::PC_Float;
+    check(FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("NextBeaconCheck"), Seconds));
     FEdGraphPinType Roster;
     Roster.PinCategory = K2::PC_Object;
     Roster.PinSubCategoryObject = APlayerState::StaticClass();
@@ -129,9 +134,36 @@ void UpdateCoopHost(UEdGraph* Graph, UEdGraphPin* Exec, UEdGraphPin* Terrain, UC
     auto* Queue = Node<UK2Node_ExecutionSequence>(Graph);
     Queue->AllocateDefaultPins();
     Wire(Ready, Pin(Queue, TEXT("execute")));
+    // The stock status can return to its pre-advertisement value while this
+    // actor is still alive. The local flag only tells us we saved the original.
+    // Check once per second, leaving unrelated nonempty statuses alone.
+    auto* Now = Out(Call(Graph, Game::StaticClass(), TEXT("GetTimeSeconds")));
+    auto* Due = Call(Graph, Math::StaticClass(), TEXT("GreaterEqual_FloatFloat"));
+    Wire(Now, Pin(Due, TEXT("A")));
+    Wire(Read(Graph, TEXT("NextBeaconCheck")), Pin(Due, TEXT("B")));
+    auto* Later = Call(Graph, Math::StaticClass(), TEXT("Add_FloatFloat"));
+    Wire(Now, Pin(Later, TEXT("A")));
+    Pin(Later, TEXT("B"))->DefaultValue = TEXT("1.0");
+    auto* Check = Store(Graph, When(Graph, Queue->GetThenPinGivenIndex(0), Out(Due)),
+        TEXT("NextBeaconCheck"), Out(Later));
+    auto* Current = Read(Graph, TEXT("LevelGenerationState"), AFSDPlayerState::StaticClass(), Own);
+    auto* Absent = Call(Graph, Strings::StaticClass(), TEXT("NotEqual_StrStr"));
+    Wire(Current, Pin(Absent, TEXT("A")));
+    Pin(Absent, TEXT("B"))->DefaultValue = CoopBeacon;
+    auto* Restored = Call(Graph, Strings::StaticClass(), TEXT("EqualEqual_StrStr"));
+    Wire(Current, Pin(Restored, TEXT("A")));
+    Wire(Read(Graph, TEXT("SavedGenerationLabel")), Pin(Restored, TEXT("B")));
+    auto* Empty = Call(Graph, Strings::StaticClass(), TEXT("EqualEqual_StrStr"));
+    Wire(Current, Pin(Empty, TEXT("A")));
+    auto* Available = Call(Graph, Math::StaticClass(), TEXT("BooleanOR"));
+    Wire(Out(Restored), Pin(Available, TEXT("A")));
+    Wire(Out(Empty), Pin(Available, TEXT("B")));
     auto* Unpublished = Call(Graph, Math::StaticClass(), TEXT("Not_PreBool"));
     Wire(Read(Graph, TEXT("CoopLabelActive")), Pin(Unpublished, TEXT("A")));
-    PublishCoopLabel(Graph, When(Graph, Queue->GetThenPinGivenIndex(0), Out(Unpublished)), PC, Own, nullptr, CoopBeacon);
+    auto* Advertise = Call(Graph, Math::StaticClass(), TEXT("BooleanOR"));
+    Wire(Out(Unpublished), Pin(Advertise, TEXT("A")));
+    Wire(Out(Available), Pin(Advertise, TEXT("B")));
+    PublishCoopLabel(Graph, When(Graph, When(Graph, Check, Out(Absent)), Out(Advertise)), PC, Own, nullptr, CoopBeacon);
 
     auto* Loop = CoopRoster(Graph, Queue->GetThenPinGivenIndex(1));
     auto* Seat = Pin(Loop, TEXT("Array Element"));
