@@ -18,5 +18,7 @@ constexpr FVeinMineral Minerals[] = {
     {TEXT("Dystrum"), TEXT("SkipDystrum"), TEXT("Dystrum"), TEXT("Dystrum"), TEXT("异镝")},
     {TEXT("Bismor"), TEXT("SkipBismor"), TEXT("Bismor"), TEXT("Bismor"), TEXT("蜂母石")},
     {TEXT("Croppa"), TEXT("SkipCroppa"), TEXT("Croppa"), TEXT("Croppa"), TEXT("铜矿")},
-    {TEXT("Magnite"), TEXT("SkipMagnite"), TEXT("Magnite"), TEXT("Magnite"), TEXT("吸铁石")}
+    {TEXT("Magnite"), TEXT("SkipMagnite"), TEXT("Magnite"), TEXT("Magnite"), TEXT("吸铁石")},
+    {TEXT("Umanite"), TEXT("SkipUmanite"), TEXT("Umanite"), TEXT("Umanite"), TEXT("乌玛石")},
+    {TEXT("Phazyonite"), TEXT("SkipPhazyonite"), TEXT("Phasyonite"), TEXT("Phazyonite"), TEXT("方晶辉石")}
 };

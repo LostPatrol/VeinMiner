@@ -3,7 +3,7 @@
 
 ![Vein Miner cover with a pickaxe and a Nitra vein](docs/media/cover.png)
 
-Hold the grave/tilde key and use your normal pickaxe control to mine connected ore in Deep Rock Galactic. A chain begins when your pickaxe first breaks ore. A single power attack can start a chain on hard ore such as Gold. Follow-up strikes leave the power attack cooldown alone. On a fresh vein, that usually takes one swing for Nitra and Morkite or two for Gold, Hollomite, Bismor, Croppa, Magnite and Dystrum.
+Hold the grave/tilde key and use your normal pickaxe control to mine connected ore in Deep Rock Galactic. A chain begins when your pickaxe first breaks ore. A single power attack can start a chain on hard ore such as Gold. Follow-up strikes leave the power attack cooldown alone. On a fresh vein, that usually takes one swing for Nitra and Morkite or two for Gold, Hollomite, Bismor, Croppa, Magnite, Dystrum, Umanite and Phazyonite.
 
 ![One pickaxe swing starts a Nitra chain in an ice cave](docs/media/chain-mining.gif)
 
@@ -27,7 +27,7 @@ The game credits each strike to the miner who started the chain. Mining continue
 
 With [Mod Hub](https://mod.io/g/drg/m/mod-hub) installed, press **H** in the Space Rig or a mission and open **Vein Miner → Settings**.
 
-Open **Minerals** to choose which ores can start a chain. Click a card, or use **Enable all** or **Disable all**, then select **Apply**. All nine options start enabled, including when you upgrade. Gold and **Melted Gold** (the Crassus shell) have separate switches. Disabling a mineral leaves normal mining available.
+Open **Minerals** to choose which ores can start a chain. Click a card, or use **Enable all** or **Disable all**, then select **Apply**. All 11 options start enabled on a fresh install. Updates preserve your choices and enable newly supported minerals by default. Gold and **Melted Gold** (the Crassus shell) have separate switches. Disabling a mineral leaves normal mining available.
 
 The host's choices set the team permissions. Guests with the Pak can turn off additional minerals for themselves. Both players must enable a mineral for a guest to start a chain. The same rules apply to standard and extra-large veins.
 

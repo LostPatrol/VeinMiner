@@ -253,7 +253,7 @@ void BuildVeinSettingsForm(UWidgetBlueprint* BP)
     for (int32 Index = 0; Index < UE_ARRAY_COUNT(Minerals); ++Index)
     {
         const auto& M = Minerals[Index];
-        const int X = 25 + 347 * (Index % 3), Y = 120 + 111 * (Index / 3);
+        const int X = 25 + 347 * (Index % 3), Y = 115 + 84 * (Index / 3);
         // Full-card hit target, with the art and status overlaid as non-interactive widgets.
         auto* Card = Tree->ConstructWidget<UCheckBox>(UCheckBox::StaticClass(), *M.Widget(TEXT("Allow")));
         Card->bIsVariable = true;
@@ -262,15 +262,15 @@ void BuildVeinSettingsForm(UWidgetBlueprint* BP)
             .SetUncheckedImage(FSlateColorBrush(Shade)).SetUncheckedHoveredImage(FSlateColorBrush(Field))
             .SetUncheckedPressedImage(FSlateColorBrush(Hover)).SetCheckedImage(FSlateColorBrush(Color(92,70,31)))
             .SetCheckedHoveredImage(FSlateColorBrush(Color(128,93,32))).SetCheckedPressedImage(FSlateColorBrush(Selected));
-        Place(Card,X,Y,336,99);
-        Paint(X+14,Y+14,71,71,Dark);
+        Place(Card,X,Y,336,76);
+        Paint(X+10,Y+8,60,60,Dark);
         auto* Art = Tree->ConstructWidget<UImage>(UImage::StaticClass(), *M.Widget(TEXT("Icon")));
         Art->bIsVariable = true;
         Art->SetVisibility(ESlateVisibility::HitTestInvisible);
-        Place(Art,X+19,Y+19,61,61);
-        Label(*M.Widget(TEXT("OreName")),X+102,Y,165,99,18,Ink);
-        Paint(X+265,Y+32,56,35,Dark);
-        Label(*M.Widget(TEXT("State")),X+265,Y+32,56,35,14,Amber)->SetJustification(ETextJustify::Center);
+        Place(Art,X+14,Y+12,52,52);
+        Label(*M.Widget(TEXT("OreName")),X+82,Y,180,76,18,Ink);
+        Paint(X+265,Y+20,56,36,Dark);
+        Label(*M.Widget(TEXT("State")),X+265,Y+20,56,36,14,Amber)->SetJustification(ETextJustify::Center);
     }
     Label(TEXT("MineralsHint"),30,452,1020,44,15,Soft);
     Page = Shell;

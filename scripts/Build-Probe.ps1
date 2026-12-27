@@ -87,7 +87,8 @@ $packages = if ($Coop) {
     @('InitCave','BP_VeinGuestSeat','SG_VeinMinerSettings','WBP_VeinMinerSettings','BP_VeinMinerHub','InitSpacerig','WBP_VeinMode')
 } elseif ($HostOnly) { @('InitCave') } elseif ($Gameplay) {
     @('InitCave','BP_Mask_Gold','BP_Mask_Nitra','BP_Mask_Generic_Morkite','BP_Mask_Hollomite',
-        'BP_Mask_Bismor','BP_Mask_Croppa','BP_Mask_Magnite','BP_Mask_Dystrum')
+        'BP_Mask_Bismor','BP_Mask_Croppa','BP_Mask_Magnite','BP_Mask_Dystrum',
+        'BP_Mask_Umanite','BP_Mask_Phazyonite')
 } else { @('InitCave','SG_VeinProbe','BP_GoldMask') }
 foreach ($name in $packages) {
     foreach ($extension in 'uasset','uexp') {
